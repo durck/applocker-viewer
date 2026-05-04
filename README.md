@@ -1,6 +1,6 @@
 # AppLocker Viewer
 
-[![tests](https://github.com/USER/applocker-viewer/actions/workflows/tests.yml/badge.svg)](https://github.com/USER/applocker-viewer/actions/workflows/tests.yml)
+[![tests](https://github.com/durck/applocker-viewer/actions/workflows/tests.yml/badge.svg)](https://github.com/durck/applocker-viewer/actions/workflows/tests.yml)
 [![python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -21,7 +21,7 @@ Red-team-friendly inspector for `Get-AppLockerPolicy -Effective -Xml` output.
 ## Install
 
 ```bash
-git clone https://github.com/USER/applocker-viewer.git
+git clone https://github.com/durck/applocker-viewer.git
 cd applocker-viewer
 ```
 
