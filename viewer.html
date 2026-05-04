@@ -213,7 +213,7 @@
   .col-resizer {
     position: absolute; right: 0; top: 0; bottom: 0; width: 8px;
     cursor: col-resize; background: transparent;
-    border-right: 2px solid transparent;
+    border-right: 2px solid var(--border);
     transition: border-color 80ms;
   }
   .col-resizer:hover { border-right-color: var(--accent); }
@@ -887,6 +887,54 @@ const DEFAULT_COL_WIDTHS = {
 };
 const MIN_COL_WIDTH = 32;
 
+/** Symmetric counterpart of distributeCompressionRight. `dx > 0` is the
+ *  total expansion to add. Strategy: grow the narrowest column(s) until
+ *  they catch up with the next-tallest level, then keep the pool together
+ *  to the level above, and so on — produces the same flat profile when
+ *  re-expanding what compression flattened. */
+function distributeExpansionRight(startWidths, dx) {
+  if (dx <= 0) return [...startWidths];
+  const widths = [...startWidths];
+  const startTotal = startWidths.reduce((a, b) => a + b, 0);
+  let remaining = dx;
+  while (remaining > 0) {
+    let minW = Infinity;
+    for (const w of widths) if (w < minW) minW = w;
+    const narrowest = [];
+    for (let i = 0; i < widths.length; i++) {
+      if (widths[i] === minW) narrowest.push(i);
+    }
+    let nextW = Infinity;
+    for (const w of widths) if (w > minW && w < nextW) nextW = w;
+    if (nextW === Infinity) {
+      // pool already flat — distribute the rest equally
+      const each = remaining / narrowest.length;
+      const adjusted = Math.round(minW + each);
+      for (const i of narrowest) widths[i] = adjusted;
+      const sumNow = widths.reduce((a, b) => a + b, 0);
+      const drift = sumNow - (startTotal + dx);
+      if (drift !== 0 && narrowest.length) widths[narrowest[0]] -= drift;
+      remaining = 0;
+      break;
+    }
+    const stepPerCol = nextW - minW;
+    const totalStep = stepPerCol * narrowest.length;
+    if (remaining >= totalStep) {
+      for (const i of narrowest) widths[i] = nextW;
+      remaining -= totalStep;
+    } else {
+      const each = remaining / narrowest.length;
+      const adjusted = Math.round(minW + each);
+      for (const i of narrowest) widths[i] = adjusted;
+      const sumNow = widths.reduce((a, b) => a + b, 0);
+      const drift = sumNow - (startTotal + dx);
+      if (drift !== 0 && narrowest.length) widths[narrowest[0]] -= drift;
+      remaining = 0;
+    }
+  }
+  return widths;
+}
+
 /** Distribute `dx` of compression across the supplied column widths using
  *  the "equalize widest first" rule:
  *    1. shrink the widest column(s) until they hit the next-tallest level
@@ -1012,7 +1060,7 @@ function autoSizeColumn(tbl, fieldKey) {
 function installResizer(th, fieldKey) {
   const handle = document.createElement("div");
   handle.className = "col-resizer";
-  handle.title = "drag left = neighbour on the right grows · drag right = compress widest columns on the right first · Shift+drag = grow freely (table may scroll) · double-click = auto-size";
+  handle.title = "drag right = compress the widest columns on the right first · drag left = grow the narrowest columns on the right first · Shift+drag = grow freely (table may scroll) · double-click = auto-size";
   handle.addEventListener("click", e => e.stopPropagation());
   handle.addEventListener("dblclick", e => {
     e.preventDefault();
@@ -1050,13 +1098,17 @@ function installResizer(th, fieldKey) {
         // Shift+drag (or no neighbour at all): free grow; table will scroll
         // if it exceeds the section width.
         col.style.width = newW + "px";
-      } else if (actualDx <= 0) {
-        // Drag left → only the immediate right neighbour grows.
-        const newNextW = startNextW - actualDx; // dx <= 0, so this >= startNextW
-        nextCol.style.width = newNextW + "px";
-        // farther-right cols return to their start widths
-        for (let i = 1; i < rightCols.length; i++) {
+      } else if (actualDx === 0) {
+        // exact-start: restore start widths verbatim
+        for (let i = 0; i < rightCols.length; i++) {
           rightCols[i].style.width = startRightWidths[i] + "px";
+        }
+        col.style.width = startW + "px";
+      } else if (actualDx < 0) {
+        // Drag left → pool-expand right cols, growing the narrowest first.
+        const finalWidths = distributeExpansionRight(startRightWidths, -actualDx);
+        for (let i = 0; i < rightCols.length; i++) {
+          rightCols[i].style.width = finalWidths[i] + "px";
         }
         col.style.width = newW + "px";
       } else {
