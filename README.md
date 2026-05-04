@@ -59,23 +59,42 @@ python applocker.py diff old.xml new.xml
 ### Open in the browser
 
 Open `viewer.html` in any browser (no server needed). Drag the XML or the JSON
-output of `applocker.py parse` into the page.
+output of `applocker.py parse` into the page, or click **Open file**.
 
 The viewer supports:
 
-- **Resizable columns** — drag the right edge of any header; widths persist in
-  `localStorage` between sessions.
+- **Search** at the top of the sidebar — case-insensitive substring match
+  across rule name, description, summary, SID/principal name and serialized
+  conditions/exceptions (so `mshta`, `\appdata\`, `S-1-5-32-544` etc. all work).
 - **Filter groups with AND/OR**:
-  - Inside a single facet (e.g. `risk flag`): multi-select is **OR**
-    (`lolbin_path OR user_writable_path`).
-  - Between facets in the same group: **AND**
-    (`action=Allow AND flag=lolbin_path`).
-  - Between groups: **OR** (use `+ Add group (OR)` to add a second group).
+  - Multi-select inside one facet (e.g. `risk flag`) is **OR**.
+  - Between facets in the same group is **AND**.
+  - Between groups is **OR** (use `+ Add group (OR)`).
   - **Tri-state per value**: left click = include, right click = exclude.
-- **Built-in presets** for the common red-team views (broad path allows,
-  LOLBin allows, AuditOnly rules, …) and **user-saved presets** in
-  `localStorage`. Apply replaces the current groups and pushes them into a
-  one-step **Undo**.
+- **Built-in presets** for common red-team views (broad path allows, LOLBin
+  allows, user-writable allows, AuditOnly rules, wildcard publishers, …) plus
+  **user-saved presets** in `localStorage`. Applying a preset replaces the
+  current groups; one-step **Undo** restores the previous state.
+- **Resizable columns** with three gestures, all persisted to `localStorage`:
+  - drag right ⇒ pool-compresses everything on the right (widest first), so
+    the right side of the table flattens into a uniform profile and the
+    table stays glued to the section edge;
+  - drag left ⇒ pool-expands the right side (narrowest first), the symmetric
+    inverse;
+  - **Shift + drag** ⇒ free grow (only the dragged column changes; horizontal
+    scroll appears if it overflows);
+  - **double-click** the handle ⇒ auto-size the column to its content.
+- **Resizable filters panel** — drag the vertical handle between the sidebar
+  and the table. Width persists; the panel auto-collapses on narrow viewports
+  (< 900px) into a `☰ Filters` button.
+- **Diff two policies** — click `+ Compare`, drop a second XML/JSON. The
+  table shows a `Δ` column with `+` / `−` / `~` / `=` markers, rows are
+  tinted, and modified rules expand to an old → new diff per changed field.
+  A `Change types` panel in the sidebar (added / removed / modified /
+  unchanged) is multi-select. `Esc` or `Exit diff` returns to single mode.
+- **Esc** closes the mobile filters drawer first, then exits diff mode.
+- Filter, sort and detail state survive across rerenders (scroll positions
+  and search caret are preserved when you toggle facets).
 
 ## CLI commands
 
@@ -114,9 +133,19 @@ applocker.py analyze <xml|->
 
 ### `diff`
 
-Compare two policies. Renames are detected as `modified`, not as
-`added`+`removed`, because the identity key is the rule's semantic anchor
-(collection, type, action, SID, primary condition value), not the display name.
+Compare two policies. The identity key for pairing rules is the **semantic
+anchor** of the rule — `(collection, rule_type, UserOrGroupSid, primary
+condition value)` — so the following are reported as `modified` (with the
+specific changed field listed under `changes`) instead of as a
+`removed` + `added` pair:
+
+- a renamed or re-described rule;
+- the same rule with **`Action` flipped** between `Allow` and `Deny` on the
+  same target;
+- conditions tweaked (publisher version range narrowed, exception added).
+
+The CLI `diff` is also available as an interactive mode in `viewer.html`
+(click `+ Compare`).
 
 ```
 applocker.py diff <old.xml> <new.xml> [--format text|json]
@@ -209,8 +238,9 @@ without it (so the parsing layer stays content-only).
 python -m pytest -q
 ```
 
-88+ tests covering parser, filters, emitters, analyzer atomicity, and diff
-identity behaviour. CI runs on Linux + Windows across Python 3.10–3.13.
+89 tests covering parser, filters, emitters, analyzer atomicity, and diff
+identity behaviour (including the action-flip-as-modified contract). CI
+runs on Linux + Windows across Python 3.10–3.13.
 
 ## Contributing
 
