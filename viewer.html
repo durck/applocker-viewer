@@ -887,6 +887,54 @@ const DEFAULT_COL_WIDTHS = {
 };
 const MIN_COL_WIDTH = 32;
 
+/** Distribute `dx` of compression across the supplied column widths using
+ *  the "equalize widest first" rule:
+ *    1. shrink the widest column(s) until they hit the next-tallest level
+ *    2. then shrink that pool until they meet the level below, and so on
+ *    3. stop when total compression == dx, or every column is at MIN.
+ *  This produces a flat right-side profile that the user described:
+ *  bigger columns absorb the drag first, then the whole right-side pool
+ *  shrinks evenly. */
+function distributeCompressionRight(startWidths, dx) {
+  const minTotal = startWidths.length * MIN_COL_WIDTH;
+  const startTotal = startWidths.reduce((a, b) => a + b, 0);
+  dx = Math.min(dx, startTotal - minTotal);
+  if (dx <= 0) return [...startWidths];
+  const widths = [...startWidths];
+  let remaining = dx;
+  while (remaining > 0) {
+    const active = [];
+    for (let i = 0; i < widths.length; i++) {
+      if (widths[i] > MIN_COL_WIDTH) active.push(i);
+    }
+    if (!active.length) break;
+    let maxW = -Infinity;
+    for (const i of active) if (widths[i] > maxW) maxW = widths[i];
+    const widestIdx = active.filter(i => widths[i] === maxW);
+    let nextW = MIN_COL_WIDTH;
+    for (const i of active) {
+      if (widths[i] < maxW && widths[i] > nextW) nextW = widths[i];
+    }
+    const stepPerCol = maxW - nextW;
+    const totalStep = stepPerCol * widestIdx.length;
+    if (remaining >= totalStep) {
+      for (const i of widestIdx) widths[i] = nextW;
+      remaining -= totalStep;
+    } else {
+      const each = remaining / widestIdx.length;
+      const adjusted = Math.round(maxW - each);
+      for (const i of widestIdx) widths[i] = Math.max(MIN_COL_WIDTH, adjusted);
+      const sumNow = widths.reduce((a, b) => a + b, 0);
+      const drift = sumNow - (startTotal - dx);
+      if (drift !== 0) {
+        widths[widestIdx[0]] = Math.max(MIN_COL_WIDTH, widths[widestIdx[0]] - drift);
+      }
+      remaining = 0;
+    }
+  }
+  return widths;
+}
+
 function getCol(tbl, fieldKey) {
   return tbl.querySelector(`colgroup col[data-field="${fieldKey}"]`);
 }
@@ -964,7 +1012,7 @@ function autoSizeColumn(tbl, fieldKey) {
 function installResizer(th, fieldKey) {
   const handle = document.createElement("div");
   handle.className = "col-resizer";
-  handle.title = "drag = take from neighbour on the right · Shift+drag = grow freely (table may scroll) · double-click = auto-size";
+  handle.title = "drag left = neighbour on the right grows · drag right = compress widest columns on the right first · Shift+drag = grow freely (table may scroll) · double-click = auto-size";
   handle.addEventListener("click", e => e.stopPropagation());
   handle.addEventListener("dblclick", e => {
     e.preventDefault();
@@ -985,30 +1033,46 @@ function installResizer(th, fieldKey) {
     if (!col) return;
     const startW = parseInt(col.style.width, 10) || th.offsetWidth;
     const freeMode = e.shiftKey; // Shift = grow freely, table may scroll
-    const nextCol = col.nextElementSibling;
-    const nextField = nextCol ? nextCol.dataset.field : null;
-    const nextIsFiller = nextCol && !nextCol.nextElementSibling;
-    const startNextW = nextCol ? (parseInt(nextCol.style.width, 10) || 0) : 0;
+    const allCols = [...tbl.querySelectorAll("colgroup col")];
+    const myIdx = allCols.indexOf(col);
+    const rightCols = myIdx >= 0 ? allCols.slice(myIdx + 1) : [];
+    const startRightWidths = rightCols.map(c => parseInt(c.style.width, 10) || 0);
+    const nextCol = rightCols[0] || null;
+    const startNextW = startRightWidths[0] || 0;
     if (tbl) tbl.classList.add("resizing");
 
     function onMove(ev) {
       let dx = ev.clientX - startX;
       let newW = Math.max(MIN_COL_WIDTH, startW + dx);
-      if (!freeMode && nextCol) {
-        // Default: adjacent compensation. The neighbour to the right shrinks
-        // or grows by exactly the same amount as the dragged column, so the
-        // total table width is preserved and the right edge stays glued to
-        // the section edge.
-        let newNextW = startNextW - (newW - startW);
-        if (newNextW < MIN_COL_WIDTH) {
-          newNextW = MIN_COL_WIDTH;
-          newW = startW + (startNextW - MIN_COL_WIDTH);
+      let actualDx = newW - startW;
+
+      if (freeMode || !rightCols.length) {
+        // Shift+drag (or no neighbour at all): free grow; table will scroll
+        // if it exceeds the section width.
+        col.style.width = newW + "px";
+      } else if (actualDx <= 0) {
+        // Drag left → only the immediate right neighbour grows.
+        const newNextW = startNextW - actualDx; // dx <= 0, so this >= startNextW
+        nextCol.style.width = newNextW + "px";
+        // farther-right cols return to their start widths
+        for (let i = 1; i < rightCols.length; i++) {
+          rightCols[i].style.width = startRightWidths[i] + "px";
         }
         col.style.width = newW + "px";
-        nextCol.style.width = newNextW + "px";
       } else {
-        // Shift+drag (or no neighbour): free grow; table will scroll if it
-        // exceeds the section width.
+        // Drag right → pool-compress everything on the right by `actualDx`,
+        // shrinking the widest column(s) first ("equalize widest first").
+        const minTotal = rightCols.length * MIN_COL_WIDTH;
+        const startTotal = startRightWidths.reduce((a, b) => a + b, 0);
+        const maxCompress = startTotal - minTotal;
+        if (actualDx > maxCompress) {
+          actualDx = maxCompress;
+          newW = startW + actualDx;
+        }
+        const finalWidths = distributeCompressionRight(startRightWidths, actualDx);
+        for (let i = 0; i < rightCols.length; i++) {
+          rightCols[i].style.width = finalWidths[i] + "px";
+        }
         col.style.width = newW + "px";
       }
       updateColumnLayout(tbl);
@@ -1017,10 +1081,16 @@ function installResizer(th, fieldKey) {
       document.removeEventListener("mousemove", onMove);
       document.removeEventListener("mouseup", onUp);
       state.colWidths[fieldKey] = parseInt(col.style.width, 10) || startW;
-      // also persist neighbour's new width if it was changed and isn't the
-      // auto-managed filler
-      if (!freeMode && nextCol && nextField && !nextIsFiller) {
-        state.colWidths[nextField] = parseInt(nextCol.style.width, 10) || startNextW;
+      if (!freeMode) {
+        // persist any neighbour widths we changed (skip the auto-managed filler)
+        for (let i = 0; i < rightCols.length; i++) {
+          const c = rightCols[i];
+          const isFiller = !c.nextElementSibling;
+          if (isFiller) continue;
+          const f = c.dataset.field;
+          if (!f) continue;
+          state.colWidths[f] = parseInt(c.style.width, 10) || startRightWidths[i];
+        }
       }
       saveColWidths();
       // keep `resizing` flag for one tick so the trailing click on th
