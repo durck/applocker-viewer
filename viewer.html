@@ -191,7 +191,8 @@
   table {
     border-collapse: collapse; font-size: 12px;
     table-layout: fixed;
-    width: auto;
+    width: 100%;
+    min-width: max-content;
   }
   th, td {
     text-align: left; padding: 8px 12px;
@@ -890,48 +891,13 @@ function getCol(tbl, fieldKey) {
   return tbl.querySelector(`colgroup col[data-field="${fieldKey}"]`);
 }
 
-function recalcTableWidth(tbl) {
-  const cols = [...tbl.querySelectorAll("colgroup col")];
-  const explicit = cols.filter(c => c.dataset.field !== "__spacer__");
-  const spacer = cols.find(c => c.dataset.field === "__spacer__");
-  let sum = 0;
-  for (const c of explicit) sum += parseInt(c.style.width, 10) || 0;
-  const containerW = tbl.parentElement ? tbl.parentElement.clientWidth : 0;
-  if (spacer) {
-    const spacerW = Math.max(0, containerW - sum);
-    spacer.style.width = spacerW + "px";
-    tbl.style.width = (sum + spacerW) + "px";
-  } else {
-    tbl.style.width = sum + "px";
-  }
-}
-
-/** Stretch col widths so their sum == container width (called on render
- *  and on window resize). Preserves the relative size each column had. */
-function fitColsToContainer(tbl) {
-  const container = tbl.parentElement;
-  if (!container) return;
-  const containerW = container.clientWidth;
-  const cols = [...tbl.querySelectorAll("colgroup col")];
-  if (!cols.length || containerW <= 0) return;
-  const widths = cols.map(c => parseInt(c.style.width, 10) || 0);
-  const sum = widths.reduce((a, b) => a + b, 0);
-  if (sum <= 0) return;
-  if (Math.abs(sum - containerW) < 2) { recalcTableWidth(tbl); return; }
-  const ratio = containerW / sum;
-  let assigned = 0;
-  cols.forEach((c, i) => {
-    let w;
-    if (i === cols.length - 1) {
-      w = Math.max(MIN_COL_WIDTH, containerW - assigned);
-    } else {
-      w = Math.max(MIN_COL_WIDTH, Math.round(widths[i] * ratio));
-      assigned += w;
-    }
-    c.style.width = w + "px";
-  });
-  recalcTableWidth(tbl);
-}
+// Width is now driven entirely by CSS:
+//   table { width: 100%; min-width: max-content; table-layout: fixed; }
+// Real columns have explicit width on their <col>; the trailing spacer <col>
+// has no width and absorbs whatever space is left after them. So:
+//   sum < container → table = 100% of container, spacer absorbs the gap
+//   sum > container → table = max-content (= sum), spacer collapses, scroll
+// No JS recalc needed.
 
 function measureColumnNaturalWidth(tbl, fieldKey) {
   const colNodes = [...tbl.querySelectorAll("colgroup col")];
@@ -966,7 +932,6 @@ function autoSizeColumn(tbl, fieldKey) {
   col.style.width = finalW + "px";
   state.colWidths[fieldKey] = finalW;
   saveColWidths();
-  recalcTableWidth(tbl);
 }
 
 function installResizer(th, fieldKey) {
@@ -1015,7 +980,8 @@ function installResizer(th, fieldKey) {
         // free grow: only this column changes; table grows, scroll appears
         col.style.width = newW + "px";
       }
-      recalcTableWidth(tbl);
+      // CSS handles the rest: spacer <col> absorbs / releases space and the
+      // table stretches to max(container, sum) automatically.
     }
     function onUp() {
       document.removeEventListener("mousemove", onMove);
@@ -1250,11 +1216,9 @@ function renderTable(filteredItems) {
   }
   const spacerCol = document.createElement("col");
   spacerCol.dataset.field = "__spacer__";
-  spacerCol.style.width = "0px";
+  // no width: table-layout: fixed will give the spacer all leftover space
   colgroup.appendChild(spacerCol);
   t.appendChild(colgroup);
-  // table width set by recalcTableWidth once mounted (needs parent.clientWidth)
-  requestAnimationFrame(() => recalcTableWidth(t));
 
   const thead = document.createElement("thead");
   const trh = document.createElement("tr");
@@ -1576,9 +1540,6 @@ $("#sidebar-resizer").addEventListener("mousedown", e => {
     document.body.classList.remove("sidebar-resizing");
     const final = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--sidebar-w"), 10);
     if (final) localStorage.setItem("applocker.sidebarW", String(final));
-    // table area changed width; refit spacer / scroll
-    const tbl = document.querySelector("section.body table");
-    if (tbl) recalcTableWidth(tbl);
   }
   document.addEventListener("mousemove", onMove);
   document.addEventListener("mouseup", onUp);
@@ -1606,14 +1567,7 @@ window.addEventListener("keydown", e => {
   }
   if (state.diffMode) exitDiff();
 });
-let resizeRefitTimer = null;
-window.addEventListener("resize", () => {
-  if (resizeRefitTimer) clearTimeout(resizeRefitTimer);
-  resizeRefitTimer = setTimeout(() => {
-    const tbl = document.querySelector("section.body table");
-    if (tbl) fitColsToContainer(tbl);
-  }, 100);
-});
+// window resize is handled by CSS: table { width: 100%; min-width: max-content }
 wireFileInput();
 render();
 
