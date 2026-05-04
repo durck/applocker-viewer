@@ -229,12 +229,12 @@
     font-family: var(--mono); font-size: 11px;
   }
   td .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
-  /* spacer column: absorbs remaining horizontal space so the table always
-     fills the container without forcing other columns to redistribute.
-     Visually it inherits the row background and the standard bottom border,
-     so it looks like a natural continuation of every row instead of a hole. */
-  th.spacer, td.spacer { padding: 0; cursor: default; }
-  th.spacer:hover { color: var(--fg-dim); }
+  /* the last real column is the "filler": its width is auto-managed by JS
+     to absorb whatever horizontal space is left in the section, so the
+     table is always glued to the right edge with continuous separators. */
+  th.filler { cursor: default; }
+  th.filler:hover { color: var(--fg-dim); }
+  th.filler .col-resizer { display: none; }
 
   /* badges */
   .badge {
@@ -891,22 +891,38 @@ function getCol(tbl, fieldKey) {
   return tbl.querySelector(`colgroup col[data-field="${fieldKey}"]`);
 }
 
-// CSS keeps the table glued to section.body width via `width: 100%`. We only
-// keep `min-width` = sum of explicit column widths in sync, so when the user
-// makes columns wider than the section, a horizontal scroll appears instead
-// of squeezing the columns. When the section is wider than the sum, the
-// trailing spacer <col> (no width) absorbs the remainder under table-layout:
-// fixed — no JS recalc, no ResizeObserver, no race conditions.
+// Layout strategy:
+//   - table { width: 100%; table-layout: fixed; }
+//   - every column except the last has an explicit width (user-resizable)
+//   - the last column is a "filler" whose width is auto-managed by JS:
+//       w = max(MIN, defaultWidth, container - sum_of_others)
+//     so the right edge of the table is always glued to the section edge
+//   - table.style.minWidth = sum-of-all so when columns get bigger than
+//     the section, horizontal scroll appears instead of squeezing them
 
-function updateTableMinWidth(tbl) {
-  if (!tbl) return;
+function updateColumnLayout(tbl) {
+  if (!tbl || !tbl.parentElement) return;
   const cols = [...tbl.querySelectorAll("colgroup col")];
-  let sum = 0;
-  for (const c of cols) {
-    if (c.dataset.field === "__spacer__") continue;
-    sum += parseInt(c.style.width, 10) || 0;
+  if (!cols.length) return;
+  const last = cols[cols.length - 1];
+  let sumOthers = 0;
+  for (let i = 0; i < cols.length - 1; i++) {
+    sumOthers += parseInt(cols[i].style.width, 10) || 0;
   }
-  tbl.style.minWidth = sum + "px";
+  const lastDefault = parseInt(last.dataset.defaultWidth, 10) || MIN_COL_WIDTH;
+  const containerW = tbl.parentElement.clientWidth;
+  const lastW = Math.max(MIN_COL_WIDTH, lastDefault, containerW - sumOthers);
+  last.style.width = lastW + "px";
+  tbl.style.minWidth = (sumOthers + lastW) + "px";
+}
+
+let activeTableRO = null;
+function attachTableObserver(tbl) {
+  if (activeTableRO) { activeTableRO.disconnect(); activeTableRO = null; }
+  if (!tbl || !tbl.parentElement || typeof ResizeObserver === "undefined") return;
+  activeTableRO = new ResizeObserver(() => updateColumnLayout(tbl));
+  activeTableRO.observe(tbl.parentElement);
+  updateColumnLayout(tbl);
 }
 
 function measureColumnNaturalWidth(tbl, fieldKey) {
@@ -991,7 +1007,7 @@ function installResizer(th, fieldKey) {
         // free grow: only this column changes; table grows, scroll appears
         col.style.width = newW + "px";
       }
-      updateTableMinWidth(tbl);
+      updateColumnLayout(tbl);
     }
     function onUp() {
       document.removeEventListener("mousemove", onMove);
@@ -1214,27 +1230,31 @@ function renderTable(filteredItems) {
   ];
   const cols = state.diffMode ? [["change", "Δ"], ...baseCols] : baseCols;
   // <colgroup> drives column widths under table-layout: fixed.
-  // A trailing __spacer__ col absorbs remaining horizontal space so the
-  // table always fills the container without redistributing real columns.
+  // The last col is a JS-managed filler — its width tracks the leftover
+  // space inside section.body so the table is always flush with the right
+  // edge of the section.
   const colgroup = document.createElement("colgroup");
-  for (const [k] of cols) {
+  cols.forEach(([k], i) => {
     const col = document.createElement("col");
     col.dataset.field = k;
-    const w = state.colWidths[k] || DEFAULT_COL_WIDTHS[k] || 100;
-    col.style.width = w + "px";
+    const def = DEFAULT_COL_WIDTHS[k] || 100;
+    col.dataset.defaultWidth = String(def);
+    if (i === cols.length - 1) {
+      // filler — width set by updateColumnLayout once mounted
+    } else {
+      const w = state.colWidths[k] || def;
+      col.style.width = w + "px";
+    }
     colgroup.appendChild(col);
-  }
-  const spacerCol = document.createElement("col");
-  spacerCol.dataset.field = "__spacer__";
-  // no width: table-layout:fixed gives this col all leftover space when the
-  // section is wider than min-width; collapses to 0 otherwise.
-  colgroup.appendChild(spacerCol);
+  });
   t.appendChild(colgroup);
 
   const thead = document.createElement("thead");
   const trh = document.createElement("tr");
-  for (const [k, label] of cols) {
+  cols.forEach(([k, label], i) => {
     const th = document.createElement("th"); th.textContent = label;
+    const isLast = i === cols.length - 1;
+    if (isLast) th.classList.add("filler");
     th.onclick = () => {
       // suppress click that follows a column-resize drag
       if (th.closest("table").classList.contains("resizing")) return;
@@ -1243,14 +1263,9 @@ function renderTable(filteredItems) {
       render();
     };
     if (state.sort.field === k) th.textContent += state.sort.dir > 0 ? " ▲" : " ▼";
-    installResizer(th, k);
+    if (!isLast) installResizer(th, k);
     trh.appendChild(th);
-  }
-  // trailing spacer th, no sort, no resize
-  const thSpacer = document.createElement("th");
-  thSpacer.className = "spacer";
-  thSpacer.onclick = e => e.stopPropagation();
-  trh.appendChild(thSpacer);
+  });
   thead.appendChild(trh); t.appendChild(thead);
 
   const sortKey = state.sort.field;
@@ -1303,9 +1318,6 @@ function renderTable(filteredItems) {
     tdExc.textContent = (r.exceptions && r.exceptions.length) ? r.exceptions.length : "";
     tr.appendChild(tdExc);
 
-    const tdSpacer = document.createElement("td"); tdSpacer.className = "spacer";
-    tr.appendChild(tdSpacer);
-
     tr.style.cursor = "pointer";
     tr.onclick = () => toggleDetails(tr, r, isDiff ? item : null);
 
@@ -1313,7 +1325,9 @@ function renderTable(filteredItems) {
   }
   t.appendChild(tbody);
   sec.appendChild(t);
-  updateTableMinWidth(t);
+  // attach observer once section is mounted; first updateColumnLayout
+  // is invoked synchronously inside attachTableObserver.
+  requestAnimationFrame(() => attachTableObserver(t));
   return sec;
 }
 
@@ -1335,8 +1349,8 @@ function toggleDetails(tr, r, diffItem) {
 
   const detailRow = document.createElement("tr");
   detailRow.dataset.detailsFor = r.id;
-  // colSpan = 1 (Δ) + 8 base + 1 spacer  OR  8 base + 1 spacer
-  const td = document.createElement("td"); td.colSpan = state.diffMode ? 10 : 9;
+  // colSpan = 1 (Δ) + 8 base = 9  OR  8 base
+  const td = document.createElement("td"); td.colSpan = state.diffMode ? 9 : 8;
   td.style.background = "var(--bg-2)";
   const kv = document.createElement("div"); kv.className = "kv";
   const rows = [
