@@ -1004,7 +1004,20 @@ function installResizer(th, fieldKey) {
         col.style.width = newW + "px";
         nextCol.style.width = newNextW + "px";
       } else {
-        // free grow: only this column changes; table grows, scroll appears
+        // free-fit: the filler (last col) absorbs the delta. Clamp current
+        // column so the filler never goes below MIN, which keeps the right
+        // edge of the table glued to the section edge instead of growing
+        // off-screen.
+        const allCols = [...tbl.querySelectorAll("colgroup col")];
+        const last = allCols[allCols.length - 1];
+        let sumOthers = 0;
+        for (const c of allCols) {
+          if (c === col || c === last) continue;
+          sumOthers += parseInt(c.style.width, 10) || 0;
+        }
+        const containerW = tbl.parentElement.clientWidth;
+        const cap = containerW - sumOthers - MIN_COL_WIDTH;
+        if (cap >= MIN_COL_WIDTH) newW = Math.min(newW, cap);
         col.style.width = newW + "px";
       }
       updateColumnLayout(tbl);
