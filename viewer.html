@@ -79,10 +79,21 @@
   /* layout */
   main {
     display: grid;
-    grid-template-columns: 300px 1fr;
+    grid-template-columns: var(--sidebar-w, 300px) 1fr;
     height: calc(100vh - var(--header-h));
     min-height: 0;
+    position: relative;
   }
+  #sidebar-resizer {
+    position: absolute; top: 0; bottom: 0;
+    left: var(--sidebar-w, 300px);
+    width: 8px; margin-left: -4px;
+    cursor: col-resize; z-index: 3;
+    border-left: 2px solid transparent;
+    transition: border-color 80ms;
+  }
+  #sidebar-resizer:hover, body.sidebar-resizing #sidebar-resizer { border-left-color: var(--accent); }
+  body.sidebar-resizing { user-select: none; cursor: col-resize; }
 
   /* drop zone */
   #drop {
@@ -216,6 +227,13 @@
     font-family: var(--mono); font-size: 11px;
   }
   td .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+  /* spacer column: absorbs remaining horizontal space so the table always
+     fills the container without forcing other columns to redistribute. */
+  th.spacer, td.spacer {
+    padding: 0; border-bottom-color: transparent;
+    cursor: default; background: var(--bg);
+  }
+  th.spacer:hover { color: var(--fg-dim); }
 
   /* badges */
   .badge {
@@ -276,6 +294,7 @@
   @media (max-width: 900px) {
     #btn-filters { display: inline-flex; }
     main { grid-template-columns: 1fr; }
+    #sidebar-resizer { display: none; }
     aside {
       position: fixed; left: 0; top: var(--header-h); bottom: 0;
       width: 320px; max-width: 80vw;
@@ -319,7 +338,9 @@
 </header>
 
 <div id="overlay"></div>
-<main id="main"></main>
+<main id="main">
+  <div id="sidebar-resizer" title="drag to resize filters panel"></div>
+</main>
 
 <script>
 "use strict";
@@ -870,11 +891,19 @@ function getCol(tbl, fieldKey) {
 }
 
 function recalcTableWidth(tbl) {
-  let total = 0;
-  for (const col of tbl.querySelectorAll("colgroup col")) {
-    total += parseInt(col.style.width, 10) || 0;
+  const cols = [...tbl.querySelectorAll("colgroup col")];
+  const explicit = cols.filter(c => c.dataset.field !== "__spacer__");
+  const spacer = cols.find(c => c.dataset.field === "__spacer__");
+  let sum = 0;
+  for (const c of explicit) sum += parseInt(c.style.width, 10) || 0;
+  const containerW = tbl.parentElement ? tbl.parentElement.clientWidth : 0;
+  if (spacer) {
+    const spacerW = Math.max(0, containerW - sum);
+    spacer.style.width = spacerW + "px";
+    tbl.style.width = (sum + spacerW) + "px";
+  } else {
+    tbl.style.width = sum + "px";
   }
-  tbl.style.width = total + "px";
 }
 
 /** Stretch col widths so their sum == container width (called on render
@@ -1208,24 +1237,24 @@ function renderTable(filteredItems) {
     ["exc", "Exc"],
   ];
   const cols = state.diffMode ? [["change", "Δ"], ...baseCols] : baseCols;
-  // <colgroup> drives column widths under table-layout: fixed
+  // <colgroup> drives column widths under table-layout: fixed.
+  // A trailing __spacer__ col absorbs remaining horizontal space so the
+  // table always fills the container without redistributing real columns.
   const colgroup = document.createElement("colgroup");
-  let totalWidth = 0;
   for (const [k] of cols) {
     const col = document.createElement("col");
     col.dataset.field = k;
     const w = state.colWidths[k] || DEFAULT_COL_WIDTHS[k] || 100;
     col.style.width = w + "px";
-    totalWidth += w;
     colgroup.appendChild(col);
   }
+  const spacerCol = document.createElement("col");
+  spacerCol.dataset.field = "__spacer__";
+  spacerCol.style.width = "0px";
+  colgroup.appendChild(spacerCol);
   t.appendChild(colgroup);
-  t.style.width = totalWidth + "px";
-  // after the table is mounted, stretch columns to fill the container
-  // (sum of widths becomes equal to containerWidth, so table is never narrower
-  // than the section). Done in a microtask because parent.clientWidth needs
-  // the element to be in DOM.
-  requestAnimationFrame(() => fitColsToContainer(t));
+  // table width set by recalcTableWidth once mounted (needs parent.clientWidth)
+  requestAnimationFrame(() => recalcTableWidth(t));
 
   const thead = document.createElement("thead");
   const trh = document.createElement("tr");
@@ -1242,6 +1271,11 @@ function renderTable(filteredItems) {
     installResizer(th, k);
     trh.appendChild(th);
   }
+  // trailing spacer th, no sort, no resize
+  const thSpacer = document.createElement("th");
+  thSpacer.className = "spacer";
+  thSpacer.onclick = e => e.stopPropagation();
+  trh.appendChild(thSpacer);
   thead.appendChild(trh); t.appendChild(thead);
 
   const sortKey = state.sort.field;
@@ -1294,6 +1328,9 @@ function renderTable(filteredItems) {
     tdExc.textContent = (r.exceptions && r.exceptions.length) ? r.exceptions.length : "";
     tr.appendChild(tdExc);
 
+    const tdSpacer = document.createElement("td"); tdSpacer.className = "spacer";
+    tr.appendChild(tdSpacer);
+
     tr.style.cursor = "pointer";
     tr.onclick = () => toggleDetails(tr, r, isDiff ? item : null);
 
@@ -1322,7 +1359,8 @@ function toggleDetails(tr, r, diffItem) {
 
   const detailRow = document.createElement("tr");
   detailRow.dataset.detailsFor = r.id;
-  const td = document.createElement("td"); td.colSpan = state.diffMode ? 9 : 8;
+  // colSpan = 1 (Δ) + 8 base + 1 spacer  OR  8 base + 1 spacer
+  const td = document.createElement("td"); td.colSpan = state.diffMode ? 10 : 9;
   td.style.background = "var(--bg-2)";
   const kv = document.createElement("div"); kv.className = "kv";
   const rows = [
@@ -1376,7 +1414,8 @@ function toggleDetails(tr, r, diffItem) {
 
 function render() {
   const main = $("#main");
-  main.innerHTML = "";
+  // wipe everything except the sidebar resizer (kept across renders)
+  [...main.children].forEach(c => { if (c.id !== "sidebar-resizer") c.remove(); });
   if (!state.policy) {
     const drop = document.createElement("div");
     drop.id = "drop";
@@ -1509,6 +1548,41 @@ function exportFiltered(format) {
 // =============================================================================
 // Boot
 // =============================================================================
+
+// sidebar width persistence + drag-to-resize
+const SIDEBAR_MIN = 200, SIDEBAR_MAX = 600;
+function loadSidebarW() {
+  const v = parseInt(localStorage.getItem("applocker.sidebarW"), 10);
+  return (v && v >= SIDEBAR_MIN && v <= SIDEBAR_MAX) ? v : 300;
+}
+function applySidebarW(w) {
+  document.documentElement.style.setProperty("--sidebar-w", w + "px");
+}
+applySidebarW(loadSidebarW());
+
+$("#sidebar-resizer").addEventListener("mousedown", e => {
+  e.preventDefault();
+  const startX = e.clientX;
+  const startW = loadSidebarW();
+  document.body.classList.add("sidebar-resizing");
+  function onMove(ev) {
+    let w = startW + (ev.clientX - startX);
+    w = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, w));
+    applySidebarW(w);
+  }
+  function onUp() {
+    document.removeEventListener("mousemove", onMove);
+    document.removeEventListener("mouseup", onUp);
+    document.body.classList.remove("sidebar-resizing");
+    const final = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--sidebar-w"), 10);
+    if (final) localStorage.setItem("applocker.sidebarW", String(final));
+    // table area changed width; refit spacer / scroll
+    const tbl = document.querySelector("section.body table");
+    if (tbl) recalcTableWidth(tbl);
+  }
+  document.addEventListener("mousemove", onMove);
+  document.addEventListener("mouseup", onUp);
+});
 
 $("#btn-load").onclick = () => {
   state.pendingCompareLoad = false;
