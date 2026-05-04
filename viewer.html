@@ -230,11 +230,10 @@
   }
   td .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
   /* spacer column: absorbs remaining horizontal space so the table always
-     fills the container without forcing other columns to redistribute. */
-  th.spacer, td.spacer {
-    padding: 0; border-bottom-color: transparent;
-    cursor: default; background: var(--bg);
-  }
+     fills the container without forcing other columns to redistribute.
+     Visually it inherits the row background and the standard bottom border,
+     so it looks like a natural continuation of every row instead of a hole. */
+  th.spacer, td.spacer { padding: 0; cursor: default; }
   th.spacer:hover { color: var(--fg-dim); }
 
   /* badges */
