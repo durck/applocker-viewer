@@ -242,6 +242,30 @@
     font-size: 11px;
   }
 
+  /* diff mode */
+  .diff-marker {
+    display: inline-block; width: 16px; text-align: center;
+    font-weight: 700;
+  }
+  .diff-marker.added { color: var(--allow); }
+  .diff-marker.removed { color: var(--deny); }
+  .diff-marker.modified { color: var(--risk); }
+  .diff-marker.unchanged { color: var(--fg-dim); opacity: 0.5; }
+  tbody tr.row-added { background: var(--allow-bg); }
+  tbody tr.row-removed { background: var(--deny-bg); }
+  tbody tr.row-modified { background: var(--risk-bg); }
+  tbody tr.row-removed td { opacity: 0.75; }
+  .diff-info {
+    display: inline-block; padding: 3px 10px; border-radius: 3px;
+    background: var(--risk-bg); color: var(--risk); font-weight: 600; font-size: 11px;
+    margin-left: 8px;
+  }
+  .diff-changes table.diff-fields { width: auto; margin: 8px 0 0 16px; font-size: 11px; }
+  .diff-changes table.diff-fields td { padding: 3px 8px; vertical-align: top; }
+  .diff-changes .label { color: var(--fg-dim); width: 90px; }
+  .diff-changes .old-val { color: var(--deny); white-space: pre-wrap; word-break: break-all; }
+  .diff-changes .new-val { color: var(--allow); white-space: pre-wrap; word-break: break-all; }
+
   /* responsive: < 900px → off-canvas sidebar */
   #overlay { display: none; }
   @media (max-width: 900px) {
@@ -282,6 +306,8 @@
   <div class="actions">
     <button id="btn-filters" title="Toggle filters">☰ Filters</button>
     <button id="btn-load">Open file</button>
+    <button id="btn-compare" disabled title="Load a second policy for diff">+ Compare</button>
+    <button id="btn-exit-diff" hidden>Exit diff</button>
     <button id="btn-csv" disabled>Export CSV</button>
     <button id="btn-json" disabled>Export JSON</button>
   </div>
@@ -633,6 +659,74 @@ function applyFilters(rules, st) {
 }
 
 // =============================================================================
+// Diff (mirrors Python diff_policies behaviour: identity-aware pairing)
+// =============================================================================
+
+const RULE_COMPARE_FIELDS = ["action", "name", "description", "conditions", "exceptions"];
+
+function ruleIdentityKey(r) {
+  // action is NOT part of identity — Allow↔Deny on same target is modified.
+  const base = [r.collection, r.rule_type, r.user_or_group_sid];
+  const conds = r.conditions || [];
+  if (!conds.length) return JSON.stringify([...base, "__no_condition__"]);
+  const c = conds[0];
+  if (c.type === "path") return JSON.stringify([...base, "path", c.path || ""]);
+  if (c.type === "publisher") return JSON.stringify([...base, "publisher", c.publisher || "", c.product || "", c.binary || ""]);
+  if (c.type === "hash") {
+    const h = (c.hashes && c.hashes[0]) || {};
+    return JSON.stringify([...base, "hash", h.data || ""]);
+  }
+  return JSON.stringify([...base, c.type || "?"]);
+}
+
+function ruleChanges(oldR, newR) {
+  const out = [];
+  for (const f of RULE_COMPARE_FIELDS) {
+    if (JSON.stringify(oldR[f]) !== JSON.stringify(newR[f])) out.push(f);
+  }
+  return out;
+}
+
+function diffRowsFromPolicies(oldP, newP) {
+  const groupsOld = {}, groupsNew = {};
+  for (const r of oldP.rules || []) {
+    const k = ruleIdentityKey(r);
+    (groupsOld[k] = groupsOld[k] || []).push(r);
+  }
+  for (const r of newP.rules || []) {
+    const k = ruleIdentityKey(r);
+    (groupsNew[k] = groupsNew[k] || []).push(r);
+  }
+  const rows = [];
+  const allKeys = new Set([...Object.keys(groupsOld), ...Object.keys(groupsNew)]);
+  for (const k of allKeys) {
+    const olds = groupsOld[k] || [];
+    const news = groupsNew[k] || [];
+    const pairs = Math.min(olds.length, news.length);
+    for (let i = 0; i < pairs; i++) {
+      const ch = ruleChanges(olds[i], news[i]);
+      if (ch.length) rows.push({ change_type: "modified", rule: news[i], old: olds[i], changes: ch });
+      else rows.push({ change_type: "unchanged", rule: news[i] });
+    }
+    for (let i = pairs; i < olds.length; i++) rows.push({ change_type: "removed", rule: olds[i] });
+    for (let i = pairs; i < news.length; i++) rows.push({ change_type: "added", rule: news[i] });
+  }
+  return rows;
+}
+
+function applyDiffFilters(diffRows, st) {
+  const search = (st.search || "").toLowerCase();
+  const activeGroups = (st.groups || []).filter(g => !isEmptyGroup(g));
+  return diffRows.filter(dr => {
+    if (!st.changeTypes[dr.change_type]) return false;
+    const r = dr.rule;
+    if (search && !searchableBlob(r).includes(search)) return false;
+    if (!activeGroups.length) return true;
+    return activeGroups.some(g => ruleMatchesGroup(r, g));
+  });
+}
+
+// =============================================================================
 // Presets
 // =============================================================================
 
@@ -673,6 +767,10 @@ function emptyGroup() { return { include: {}, exclude: {} }; }
 
 const state = {
   policy: null,
+  policyB: null,
+  diffMode: false,
+  changeTypes: { added: true, removed: true, modified: true, unchanged: false },
+  pendingCompareLoad: false,
   search: "",
   groups: [emptyGroup()],
   previousGroups: null,
@@ -755,6 +853,7 @@ function deleteSavedPreset(name) {
 }
 
 const DEFAULT_COL_WIDTHS = {
+  change: 40,
   collection: 90, action: 80, rule_type: 110,
   principal: 180, name: 220, summary: 320,
   flags: 220, exc: 56,
@@ -897,12 +996,35 @@ function counter(rules, fn) {
 
 function renderHeader() {
   const p = state.policy;
-  if (!p) { $("#meta").textContent = "no policy loaded"; return; }
-  const collSummary = p.collections.map(c => `${c.type}=${c.rule_count}/${c.enforcement_mode}`).join("  ");
-  const pflags = (p.metadata.policy_flags || []).join(", ") || "none";
-  $("#meta").innerHTML = `${p.rules.length} rules · ${collSummary} · policy flags: ${pflags}`;
-  $("#btn-csv").disabled = false;
-  $("#btn-json").disabled = false;
+  const meta = $("#meta");
+  const btnCompare = $("#btn-compare");
+  const btnExit = $("#btn-exit-diff");
+  const btnCsv = $("#btn-csv");
+  const btnJson = $("#btn-json");
+
+  if (!p) {
+    meta.textContent = "no policy loaded";
+    btnCompare.disabled = true;
+    btnExit.hidden = true;
+    btnCsv.disabled = true;
+    btnJson.disabled = true;
+    return;
+  }
+  btnCompare.disabled = false;
+  btnCsv.disabled = false;
+  btnJson.disabled = false;
+
+  if (state.diffMode && state.policyB) {
+    const a = (p.metadata && p.metadata.source_file) || "policy A";
+    const b = (state.policyB.metadata && state.policyB.metadata.source_file) || "policy B";
+    meta.innerHTML = `<strong>diff:</strong> ${escapeHtml(a)} <span style="color:var(--fg-dim)">→</span> ${escapeHtml(b)}`;
+    btnExit.hidden = false;
+  } else {
+    const collSummary = p.collections.map(c => `${c.type}=${c.rule_count}/${c.enforcement_mode}`).join("  ");
+    const pflags = (p.metadata.policy_flags || []).join(", ") || "none";
+    meta.innerHTML = `${p.rules.length} rules · ${collSummary} · policy flags: ${pflags}`;
+    btnExit.hidden = true;
+  }
 }
 
 function renderFacets() {
@@ -913,6 +1035,25 @@ function renderFacets() {
   search.className = "search"; search.placeholder = "search…"; search.value = state.search;
   search.oninput = e => { state.search = e.target.value; render(); };
   aside.appendChild(search);
+
+  if (state.diffMode) {
+    const ctH = document.createElement("h2"); ctH.textContent = "Change types"; aside.appendChild(ctH);
+    const types = [
+      ["added",     "✚ Added",    "added"],
+      ["removed",   "− Removed",  "removed"],
+      ["modified",  "~ Modified", "modified"],
+      ["unchanged", "= Unchanged","unchanged"],
+    ];
+    for (const [key, label, cls] of types) {
+      const f = document.createElement("div"); f.className = "facet";
+      const checked = !!state.changeTypes[key];
+      f.dataset.state = checked ? "include" : "off";
+      const tri = checked ? "✓" : "·";
+      f.innerHTML = `<span class="tri">${tri}</span> <span class="diff-marker ${cls}">${label}</span>`;
+      f.onclick = () => { state.changeTypes[key] = !state.changeTypes[key]; render(); };
+      aside.appendChild(f);
+    }
+  }
 
   const btnRow = document.createElement("div"); btnRow.className = "btn-row";
   const btnSave = document.createElement("button"); btnSave.textContent = "Save preset";
@@ -996,14 +1137,14 @@ function condText(cond) {
   return JSON.stringify(cond);
 }
 
-function renderTable(filteredRules) {
+function renderTable(filteredItems) {
   const sec = document.createElement("section"); sec.className = "body";
-  if (!filteredRules.length) {
+  if (!filteredItems.length) {
     sec.innerHTML = `<div class="empty">no rules match the current filters</div>`;
     return sec;
   }
   const t = document.createElement("table");
-  const cols = [
+  const baseCols = [
     ["collection", "Collection"],
     ["action", "Action"],
     ["rule_type", "Type"],
@@ -1013,6 +1154,7 @@ function renderTable(filteredRules) {
     ["flags", "Risk flags"],
     ["exc", "Exc"],
   ];
+  const cols = state.diffMode ? [["change", "Δ"], ...baseCols] : baseCols;
   // <colgroup> drives column widths under table-layout: fixed
   const colgroup = document.createElement("colgroup");
   let totalWidth = 0;
@@ -1051,15 +1193,31 @@ function renderTable(filteredRules) {
 
   const sortKey = state.sort.field;
   const dir = state.sort.dir;
-  const sorted = [...filteredRules].sort((a, b) => {
-    const va = String(sortVal(a, sortKey));
-    const vb = String(sortVal(b, sortKey));
+  const ruleOf = it => state.diffMode ? it.rule : it;
+  const sorted = [...filteredItems].sort((a, b) => {
+    const va = String(sortVal(ruleOf(a), sortKey));
+    const vb = String(sortVal(ruleOf(b), sortKey));
     return va.localeCompare(vb) * dir;
   });
 
+  const DIFF_MARKERS = { added: "+", removed: "−", modified: "~", unchanged: "=" };
+
   const tbody = document.createElement("tbody");
-  for (const r of sorted) {
+  for (const item of sorted) {
+    const isDiff = state.diffMode;
+    const r = ruleOf(item);
     const tr = document.createElement("tr");
+    if (isDiff) tr.classList.add("row-" + item.change_type);
+
+    if (isDiff) {
+      const tdChange = document.createElement("td");
+      const span = document.createElement("span");
+      span.className = "diff-marker " + item.change_type;
+      span.textContent = DIFF_MARKERS[item.change_type] || "?";
+      span.title = item.change_type;
+      tdChange.appendChild(span);
+      tr.appendChild(tdChange);
+    }
 
     const tdColl = document.createElement("td"); tdColl.textContent = r.collection; tr.appendChild(tdColl);
 
@@ -1084,7 +1242,7 @@ function renderTable(filteredRules) {
     tr.appendChild(tdExc);
 
     tr.style.cursor = "pointer";
-    tr.onclick = () => toggleDetails(tr, r);
+    tr.onclick = () => toggleDetails(tr, r, isDiff ? item : null);
 
     tbody.appendChild(tr);
   }
@@ -1100,7 +1258,7 @@ function sortVal(r, key) {
   return r[key] || "";
 }
 
-function toggleDetails(tr, r) {
+function toggleDetails(tr, r, diffItem) {
   const next = tr.nextElementSibling;
   if (next && next.dataset.detailsFor === r.id) {
     next.remove();
@@ -1111,7 +1269,7 @@ function toggleDetails(tr, r) {
 
   const detailRow = document.createElement("tr");
   detailRow.dataset.detailsFor = r.id;
-  const td = document.createElement("td"); td.colSpan = 8;
+  const td = document.createElement("td"); td.colSpan = state.diffMode ? 9 : 8;
   td.style.background = "var(--bg-2)";
   const kv = document.createElement("div"); kv.className = "kv";
   const rows = [
@@ -1136,6 +1294,29 @@ function toggleDetails(tr, r) {
     excBox.textContent = "exceptions:\n" + r.exceptions.map(condText).join("\n");
     td.appendChild(excBox);
   }
+
+  if (diffItem && diffItem.change_type === "modified") {
+    const wrap = document.createElement("div"); wrap.className = "diff-changes";
+    const title = document.createElement("div");
+    title.innerHTML = `<span class="diff-info">~ modified: ${diffItem.changes.join(", ")}</span>`;
+    wrap.appendChild(title);
+    const tbl = document.createElement("table"); tbl.className = "diff-fields";
+    for (const field of diffItem.changes) {
+      const o = diffItem.old[field];
+      const n = diffItem.rule[field];
+      const tr1 = document.createElement("tr");
+      const tdL = document.createElement("td"); tdL.className = "label"; tdL.textContent = field;
+      const tdO = document.createElement("td"); tdO.className = "old-val";
+      tdO.textContent = "− " + (typeof o === "string" ? o : JSON.stringify(o, null, 2));
+      const tdN = document.createElement("td"); tdN.className = "new-val";
+      tdN.textContent = "+ " + (typeof n === "string" ? n : JSON.stringify(n, null, 2));
+      tr1.appendChild(tdL); tr1.appendChild(tdO); tr1.appendChild(tdN);
+      tbl.appendChild(tr1);
+    }
+    wrap.appendChild(tbl);
+    td.appendChild(wrap);
+  }
+
   detailRow.appendChild(td);
   tr.parentNode.insertBefore(detailRow, tr.nextElementSibling);
 }
@@ -1153,9 +1334,15 @@ function render() {
     return;
   }
   renderHeader();
-  const filtered = applyFilters(state.policy.rules, state);
+  let items;
+  if (state.diffMode && state.policyB) {
+    const diffRows = diffRowsFromPolicies(state.policy, state.policyB);
+    items = applyDiffFilters(diffRows, state);
+  } else {
+    items = applyFilters(state.policy.rules, state);
+  }
   main.appendChild(renderFacets());
-  main.appendChild(renderTable(filtered));
+  main.appendChild(renderTable(items));
 }
 
 // =============================================================================
@@ -1175,11 +1362,29 @@ async function handleFile(file) {
       policy = parsePolicy(text, file.name);
     }
     enrichWithRiskFlags(policy);
-    state.policy = policy;
+    if (state.pendingCompareLoad) {
+      state.pendingCompareLoad = false;
+      if (!state.policy) {
+        state.policy = policy;
+      } else {
+        state.policyB = policy;
+        state.diffMode = true;
+      }
+    } else {
+      state.policy = policy;
+      state.policyB = null;
+      state.diffMode = false;
+    }
     render();
   } catch (e) {
     alert("Failed to load: " + (e && e.message ? e.message : e));
   }
+}
+
+function exitDiff() {
+  state.policyB = null;
+  state.diffMode = false;
+  render();
 }
 
 function wireFileInput() {
@@ -1214,21 +1419,36 @@ function csvEscape(v) {
 
 function exportFiltered(format) {
   if (!state.policy) return;
-  const rules = applyFilters(state.policy.rules, state);
+  let rules;
+  if (state.diffMode && state.policyB) {
+    const diffRows = diffRowsFromPolicies(state.policy, state.policyB);
+    rules = applyDiffFilters(diffRows, state).map(it => ({
+      ...it.rule,
+      __change_type: it.change_type,
+      __changes: it.changes || null,
+    }));
+  } else {
+    rules = applyFilters(state.policy.rules, state);
+  }
   if (format === "json") {
     downloadBlob(JSON.stringify(rules, null, 2), "application/json", "applocker-filtered.json");
     return;
   }
-  const cols = ["id","collection","action","rule_type","name","user_or_group_sid","user_or_group_name","summary","risk_flags","exception_count"];
+  const cols = state.diffMode
+    ? ["change_type","id","collection","action","rule_type","name","user_or_group_sid","user_or_group_name","summary","risk_flags","exception_count","changes"]
+    : ["id","collection","action","rule_type","name","user_or_group_sid","user_or_group_name","summary","risk_flags","exception_count"];
   const lines = [cols.join(",")];
   for (const r of rules) {
-    const row = [
+    const base = [
       r.id, r.collection, r.action, r.rule_type, r.name,
       r.user_or_group_sid, r.user_or_group_name || "",
       r.summary, (r.risk_flags || []).join("|"),
       (r.exceptions || []).length,
-    ].map(csvEscape).join(",");
-    lines.push(row);
+    ];
+    const row = state.diffMode
+      ? [r.__change_type, ...base, (r.__changes || []).join("|")]
+      : base;
+    lines.push(row.map(csvEscape).join(","));
   }
   downloadBlob(lines.join("\n") + "\n", "text/csv", "applocker-filtered.csv");
 }
@@ -1237,7 +1457,16 @@ function exportFiltered(format) {
 // Boot
 // =============================================================================
 
-$("#btn-load").onclick = () => $("#file").click();
+$("#btn-load").onclick = () => {
+  state.pendingCompareLoad = false;
+  $("#file").click();
+};
+$("#btn-compare").onclick = () => {
+  if (!state.policy) { alert("Open the first policy first."); return; }
+  state.pendingCompareLoad = true;
+  $("#file").click();
+};
+$("#btn-exit-diff").onclick = exitDiff;
 $("#btn-csv").onclick = () => exportFiltered("csv");
 $("#btn-json").onclick = () => exportFiltered("json");
 $("#btn-filters").onclick = () => document.body.classList.toggle("sidebar-open");

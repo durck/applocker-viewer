@@ -520,13 +520,16 @@ def emit_table(rules: list[dict[str, Any]]) -> str:
 
 # --- Diff --------------------------------------------------------------------
 
-_RULE_COMPARE_FIELDS = ("name", "description", "conditions", "exceptions")
+_RULE_COMPARE_FIELDS = ("action", "name", "description", "conditions", "exceptions")
 
 
 def _identity_key(rule: dict[str, Any]) -> tuple:
-    """Identity key that survives renames/description changes — picks the
-    semantic anchor of the rule. Used to pair rules across two policies."""
-    base = (rule["collection"], rule["rule_type"], rule["action"], rule["user_or_group_sid"])
+    """Identity key that survives renames/description/action changes — picks
+    the semantic anchor of the rule (collection + type + principal + first
+    condition). Action is NOT part of identity: flipping a rule from Allow
+    to Deny on the same target should be reported as modified, not as
+    removed+added."""
+    base = (rule["collection"], rule["rule_type"], rule["user_or_group_sid"])
     conds = rule.get("conditions") or []
     if not conds:
         return base + ("__no_condition__",)

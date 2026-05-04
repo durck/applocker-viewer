@@ -1,0 +1,17 @@
+<AppLockerPolicy Version="1">
+  <RuleCollection Type="Appx" EnforcementMode="Enabled">
+    <FilePublisherRule Id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+                       Name="MS Publisher"
+                       Description=""
+                       UserOrGroupSid="S-1-1-0"
+                       Action="Deny">
+      <Conditions>
+        <FilePublisherCondition PublisherName="O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US"
+                                ProductName="*"
+                                BinaryName="*">
+          <BinaryVersionRange LowSection="*" HighSection="*" />
+        </FilePublisherCondition>
+      </Conditions>
+    </FilePublisherRule>
+  </RuleCollection>
+</AppLockerPolicy>

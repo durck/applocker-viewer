@@ -78,6 +78,21 @@ def test_modified_publisher_rule_with_version_change():
     assert "conditions" in pub["changes"]
 
 
+# --- action flip is modified, not removed+added -----------------------------
+
+def test_action_flip_is_modified_not_removed_added():
+    """Flipping Allow -> Deny on the same target must be 'modified',
+    not 'removed' + 'added'. Action is excluded from the identity key."""
+    d = diff_policies(_load("action_only_v1.xml"), _load("action_only_v2.xml"))
+    assert d["added"] == []
+    assert d["removed"] == []
+    assert len(d["modified"]) == 1
+    m = d["modified"][0]
+    assert "action" in m["changes"]
+    assert m["old"]["action"] == "Allow"
+    assert m["new"]["action"] == "Deny"
+
+
 # --- collection-level changes -------------------------------------------------
 
 def test_diff_reports_enforcement_changes():
