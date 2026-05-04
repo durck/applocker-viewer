@@ -1,0 +1,34 @@
+<AppLockerPolicy Version="1">
+  <RuleCollection Type="Exe" EnforcementMode="Enabled">
+    <FilePathRule Id="11111111-aaaa-0000-0000-000000000001"
+                  Name="Allow with mixed exceptions"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="%WINDIR%\*" />
+      </Conditions>
+      <Exceptions>
+        <FilePathCondition Path="%WINDIR%\Temp\*" />
+        <FileHashCondition>
+          <FileHash Type="SHA256"
+                    Data="0xCAFEBABECAFEBABECAFEBABECAFEBABECAFEBABECAFEBABECAFEBABECAFEBABE"
+                    SourceFileName="known_bad.exe"
+                    SourceFileLength="1024" />
+        </FileHashCondition>
+      </Exceptions>
+    </FilePathRule>
+    <FilePathRule Id="11111111-aaaa-0000-0000-000000000002"
+                  Name="Deny with exceptions"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Deny">
+      <Conditions>
+        <FilePathCondition Path="C:\BadDir\*" />
+      </Conditions>
+      <Exceptions>
+        <FilePathCondition Path="C:\BadDir\trusted.exe" />
+      </Exceptions>
+    </FilePathRule>
+  </RuleCollection>
+</AppLockerPolicy>

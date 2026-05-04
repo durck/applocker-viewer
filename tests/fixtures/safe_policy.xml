@@ -1,0 +1,37 @@
+<AppLockerPolicy Version="1">
+  <RuleCollection Type="Exe" EnforcementMode="Enabled">
+    <FilePathRule Id="22222222-0000-0000-0000-000000000001"
+                  Name="Vendor binary"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="C:\Program Files\Vendor\bin\app.exe" />
+      </Conditions>
+    </FilePathRule>
+    <FilePublisherRule Id="22222222-0000-0000-0000-000000000002"
+                       Name="Specific publisher"
+                       Description=""
+                       UserOrGroupSid="S-1-1-0"
+                       Action="Allow">
+      <Conditions>
+        <FilePublisherCondition PublisherName="O=Some Vendor, C=US"
+                                ProductName="MyApp"
+                                BinaryName="myapp.exe">
+          <BinaryVersionRange LowSection="1.0.0.0" HighSection="*" />
+        </FilePublisherCondition>
+      </Conditions>
+    </FilePublisherRule>
+  </RuleCollection>
+  <RuleCollection Type="Dll" EnforcementMode="Enabled">
+    <FilePathRule Id="22222222-0000-0000-0000-000000000003"
+                  Name="DLL allow"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="C:\Program Files\Vendor\lib\app.dll" />
+      </Conditions>
+    </FilePathRule>
+  </RuleCollection>
+</AppLockerPolicy>

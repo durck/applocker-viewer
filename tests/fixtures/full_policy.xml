@@ -1,0 +1,79 @@
+<AppLockerPolicy Version="1">
+  <RuleCollection Type="Exe" EnforcementMode="Enabled">
+    <FilePathRule Id="aaaaaaaa-0000-0000-0000-000000000001"
+                  Name="All files in Program Files"
+                  Description="Allows everyone to run from Program Files"
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="%PROGRAMFILES%\*" />
+      </Conditions>
+      <Exceptions>
+        <FilePathCondition Path="%PROGRAMFILES%\BadVendor\*" />
+      </Exceptions>
+    </FilePathRule>
+    <FilePublisherRule Id="aaaaaaaa-0000-0000-0000-000000000002"
+                       Name="Signed by MS"
+                       Description=""
+                       UserOrGroupSid="S-1-5-32-544"
+                       Action="Allow">
+      <Conditions>
+        <FilePublisherCondition PublisherName="O=MICROSOFT CORPORATION, L=REDMOND, S=WASHINGTON, C=US"
+                                ProductName="*"
+                                BinaryName="*">
+          <BinaryVersionRange LowSection="*" HighSection="*" />
+        </FilePublisherCondition>
+      </Conditions>
+    </FilePublisherRule>
+    <FileHashRule Id="aaaaaaaa-0000-0000-0000-000000000003"
+                  Name="Block known-bad"
+                  Description=""
+                  UserOrGroupSid="S-1-5-21-1234567890-1234567890-1234567890-1001"
+                  Action="Deny">
+      <Conditions>
+        <FileHashCondition>
+          <FileHash Type="SHA256"
+                    Data="0xDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF"
+                    SourceFileName="evil.exe"
+                    SourceFileLength="123456" />
+        </FileHashCondition>
+      </Conditions>
+    </FileHashRule>
+  </RuleCollection>
+  <RuleCollection Type="Msi" EnforcementMode="Enabled">
+    <FilePathRule Id="bbbbbbbb-0000-0000-0000-000000000001"
+                  Name="MSI in Windows Installer cache"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="%WINDIR%\Installer\*" />
+      </Conditions>
+    </FilePathRule>
+  </RuleCollection>
+  <RuleCollection Type="Script" EnforcementMode="AuditOnly">
+    <FilePathRule Id="cccccccc-0000-0000-0000-000000000001"
+                  Name="All scripts"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="*" />
+      </Conditions>
+    </FilePathRule>
+  </RuleCollection>
+  <RuleCollection Type="Dll" EnforcementMode="NotConfigured" />
+  <RuleCollection Type="Appx" EnforcementMode="Enabled">
+    <FilePublisherRule Id="dddddddd-0000-0000-0000-000000000001"
+                       Name="All signed packaged apps"
+                       Description=""
+                       UserOrGroupSid="S-1-1-0"
+                       Action="Allow">
+      <Conditions>
+        <FilePublisherCondition PublisherName="*" ProductName="*" BinaryName="*">
+          <BinaryVersionRange LowSection="0.0.0.0" HighSection="*" />
+        </FilePublisherCondition>
+      </Conditions>
+    </FilePublisherRule>
+  </RuleCollection>
+</AppLockerPolicy>

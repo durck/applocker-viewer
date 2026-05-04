@@ -1,0 +1,1261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AppLocker Viewer</title>
+<style>
+  :root {
+    --bg: #0e1014;
+    --bg-2: #161a21;
+    --bg-3: #1f242d;
+    --bg-4: #2a3140;
+    --fg: #d8dde6;
+    --fg-dim: #8a92a3;
+    --accent: #e2a44a;
+    --accent-2: #ffc278;
+    --allow: #4ad79a;
+    --allow-bg: rgba(74, 215, 154, 0.14);
+    --deny: #ef6f6f;
+    --deny-bg: rgba(239, 111, 111, 0.14);
+    --risk: #d77a4a;
+    --risk-bg: rgba(215, 122, 74, 0.14);
+    --border: #2c313c;
+    --shadow: 0 4px 24px rgba(0,0,0,0.4);
+    --header-h: 48px;
+    --ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font: 13px/1.5 var(--ui);
+  }
+  code, kbd, pre { font-family: var(--mono); }
+
+  /* thin scrollbars */
+  * { scrollbar-width: thin; scrollbar-color: var(--bg-4) transparent; }
+  *::-webkit-scrollbar { width: 10px; height: 10px; }
+  *::-webkit-scrollbar-track { background: transparent; }
+  *::-webkit-scrollbar-thumb {
+    background: var(--bg-4); border-radius: 6px;
+    border: 2px solid transparent; background-clip: padding-box;
+  }
+  *::-webkit-scrollbar-thumb:hover { background: var(--fg-dim); background-clip: padding-box; }
+
+  /* header */
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 0 16px; height: var(--header-h);
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-2);
+  }
+  header h1 {
+    margin: 0; font-size: 13px; font-weight: 600;
+    letter-spacing: 1px; color: var(--accent); text-transform: uppercase;
+    white-space: nowrap;
+  }
+  header .meta {
+    color: var(--fg-dim); font-size: 12px; flex: 1; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  header .actions { display: flex; gap: 6px; }
+
+  /* buttons */
+  button, .btn {
+    background: var(--bg-3); color: var(--fg);
+    border: 1px solid var(--border);
+    padding: 6px 12px; cursor: pointer; font: inherit; font-size: 12px;
+    border-radius: 4px;
+    transition: background 80ms, border-color 80ms, color 80ms;
+  }
+  button:hover, .btn:hover { background: var(--bg-4); border-color: var(--fg-dim); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  #btn-filters { display: none; }
+
+  /* layout */
+  main {
+    display: grid;
+    grid-template-columns: 300px 1fr;
+    height: calc(100vh - var(--header-h));
+    min-height: 0;
+  }
+
+  /* drop zone */
+  #drop {
+    grid-column: 1 / -1;
+    display: flex; align-items: center; justify-content: center;
+    margin: 32px; padding: 60px;
+    border: 2px dashed var(--border); border-radius: 8px;
+    color: var(--fg-dim); font-size: 14px; text-align: center;
+    cursor: pointer;
+    transition: border-color 80ms, color 80ms, background 80ms;
+  }
+  #drop:hover, #drop.hover { border-color: var(--accent); color: var(--accent); background: var(--bg-2); }
+  #drop code { background: var(--bg-3); padding: 1px 6px; border-radius: 3px; font-size: 12px; }
+
+  /* sidebar */
+  aside {
+    border-right: 1px solid var(--border); background: var(--bg-2);
+    overflow-y: auto; overflow-x: hidden;
+    padding: 12px 14px;
+    min-height: 0;
+  }
+  aside h2 {
+    font-size: 10px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 1.2px;
+    color: var(--fg-dim);
+    margin: 16px 0 6px;
+  }
+  aside h2:first-of-type { margin-top: 12px; }
+
+  aside .search {
+    width: 100%; padding: 7px 10px;
+    background: var(--bg-3); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 4px;
+    font: inherit; font-size: 12px; outline: none;
+  }
+  aside .search:focus { border-color: var(--accent); }
+
+  aside .facet {
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px 6px; cursor: pointer; border-radius: 3px;
+    font-size: 12px; user-select: none;
+  }
+  aside .facet:hover { background: var(--bg-3); }
+  aside .facet .count { color: var(--fg-dim); margin-left: auto; font-size: 11px; }
+
+  /* tri-state */
+  .tri { display: inline-block; width: 14px; text-align: center; font-weight: 700; }
+  .facet[data-state="include"] { color: var(--allow); }
+  .facet[data-state="include"] .tri { color: var(--allow); }
+  .facet[data-state="exclude"] { color: var(--deny); }
+  .facet[data-state="exclude"] .tri { color: var(--deny); }
+  .facet[data-state="off"] .tri { color: var(--fg-dim); opacity: 0.4; }
+
+  /* groups + presets */
+  .group {
+    border: 1px solid var(--border); background: var(--bg-3);
+    padding: 8px 10px; margin: 8px 0; border-radius: 6px;
+  }
+  .group-header {
+    display: flex; justify-content: space-between; align-items: center;
+    padding-bottom: 6px; margin-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .group-header h3 {
+    margin: 0; font-size: 10px; font-weight: 600;
+    letter-spacing: 1.2px; color: var(--accent);
+    text-transform: uppercase;
+  }
+  .remove-group { cursor: pointer; color: var(--fg-dim); padding: 0 6px; font-weight: 700; }
+  .remove-group:hover { color: var(--deny); }
+
+  .preset-row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 5px 8px; cursor: pointer;
+    font-size: 12px; color: var(--fg);
+    border-radius: 3px; margin: 1px 0;
+  }
+  .preset-row:hover { background: var(--bg-3); color: var(--accent); }
+  .preset-row .delete { color: var(--fg-dim); padding: 0 4px; font-weight: 700; }
+  .preset-row .delete:hover { color: var(--deny); }
+
+  .btn-row { display: flex; gap: 6px; margin-top: 10px; }
+  .btn-row button { flex: 1; padding: 6px 8px; font-size: 11px; }
+
+  .add-group-btn {
+    display: block; width: 100%; padding: 10px;
+    margin-top: 14px; border: 1px dashed var(--border); border-radius: 6px;
+    background: transparent; color: var(--fg-dim); cursor: pointer;
+    font: inherit; font-size: 12px;
+  }
+  .add-group-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--bg-3); }
+
+  /* table area */
+  section.body { overflow: auto; min-height: 0; }
+  table {
+    border-collapse: collapse; font-size: 12px;
+    table-layout: fixed;
+    width: auto;
+  }
+  th, td {
+    text-align: left; padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  th {
+    position: sticky; top: 0; background: var(--bg-2);
+    font-size: 10px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 1px;
+    color: var(--fg-dim);
+    cursor: pointer; user-select: none;
+    z-index: 1;
+  }
+  th:hover { color: var(--accent); }
+  .col-resizer {
+    position: absolute; right: 0; top: 0; bottom: 0; width: 6px;
+    cursor: col-resize; background: transparent;
+  }
+  .col-resizer:hover { background: var(--accent); opacity: 0.4; }
+  table.resizing { cursor: col-resize; user-select: none; }
+
+  tbody tr { transition: background 80ms; }
+  tbody tr:hover { background: var(--bg-2); }
+  td { font-family: var(--mono); }
+  td.summary {
+    white-space: normal; word-break: break-all;
+    overflow: hidden; text-overflow: clip;
+    font-family: var(--mono); font-size: 11px;
+  }
+  td .badge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+
+  /* badges */
+  .badge {
+    display: inline-block; padding: 2px 9px; border-radius: 10px;
+    font-size: 11px; font-weight: 600;
+    margin-right: 4px;
+    font-family: var(--ui);
+    border: 1px solid transparent;
+  }
+  .badge.allow { color: var(--allow); background: var(--allow-bg); }
+  .badge.deny { color: var(--deny); background: var(--deny-bg); }
+  .badge.risk {
+    color: var(--risk); background: var(--risk-bg);
+    font-weight: 500; font-size: 10px; padding: 1px 7px;
+    letter-spacing: 0.2px;
+  }
+
+  .empty { padding: 60px 40px; text-align: center; color: var(--fg-dim); }
+
+  /* row details */
+  details.row { background: var(--bg-2); }
+  details.row td { padding: 10px 16px; }
+  details.row .kv { display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px; padding-left: 16px; font-family: var(--ui); }
+  details.row .kv .k { color: var(--fg-dim); font-size: 11px; }
+  pre.cond {
+    margin: 8px 0 0 0; padding: 8px 12px;
+    background: var(--bg-3); border-radius: 4px;
+    white-space: pre-wrap; word-break: break-all;
+    font-size: 11px;
+  }
+
+  /* responsive: < 900px → off-canvas sidebar */
+  #overlay { display: none; }
+  @media (max-width: 900px) {
+    #btn-filters { display: inline-flex; }
+    main { grid-template-columns: 1fr; }
+    aside {
+      position: fixed; left: 0; top: var(--header-h); bottom: 0;
+      width: 320px; max-width: 80vw;
+      transform: translateX(-100%);
+      transition: transform 180ms ease-out;
+      box-shadow: var(--shadow);
+      z-index: 5;
+    }
+    body.sidebar-open aside { transform: translateX(0); }
+    body.sidebar-open #overlay {
+      display: block;
+      position: fixed; top: var(--header-h); left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.5); z-index: 4;
+    }
+  }
+
+  @media (max-width: 600px) {
+    header { gap: 8px; padding: 0 10px; }
+    header h1 { font-size: 11px; letter-spacing: 0.6px; }
+    header .meta { font-size: 11px; }
+    header .actions button:not(#btn-filters):not(#btn-load) { display: none; }
+    th, td { padding: 6px 8px; font-size: 11px; }
+  }
+</style>
+</head>
+<body>
+
+<input type="file" id="file" accept=".xml,.json,application/xml,text/xml,application/json" hidden>
+
+<header>
+  <h1>AppLocker Viewer</h1>
+  <div class="meta" id="meta">no policy loaded</div>
+  <div class="actions">
+    <button id="btn-filters" title="Toggle filters">☰ Filters</button>
+    <button id="btn-load">Open file</button>
+    <button id="btn-csv" disabled>Export CSV</button>
+    <button id="btn-json" disabled>Export JSON</button>
+  </div>
+</header>
+
+<div id="overlay"></div>
+<main id="main"></main>
+
+<script>
+"use strict";
+
+// =============================================================================
+// Constants — mirror the Python module so the viewer is fully standalone.
+// =============================================================================
+
+const SCHEMA_VERSION = 1;
+const EVERYONE_SID = "S-1-1-0";
+
+const WELL_KNOWN_SIDS = {
+  "S-1-1-0": "Everyone",
+  "S-1-5-11": "NT AUTHORITY\\Authenticated Users",
+  "S-1-5-18": "NT AUTHORITY\\SYSTEM",
+  "S-1-5-19": "NT AUTHORITY\\LOCAL SERVICE",
+  "S-1-5-20": "NT AUTHORITY\\NETWORK SERVICE",
+  "S-1-5-32-544": "BUILTIN\\Administrators",
+  "S-1-5-32-545": "BUILTIN\\Users",
+  "S-1-5-32-546": "BUILTIN\\Guests",
+  "S-1-5-32-547": "BUILTIN\\Power Users",
+  "S-1-5-32-551": "BUILTIN\\Backup Operators",
+  "S-1-5-32-555": "BUILTIN\\Remote Desktop Users",
+  "S-1-5-32-559": "BUILTIN\\Performance Log Users",
+  "S-1-5-32-562": "BUILTIN\\Distributed COM Users",
+};
+
+const VALID_COLLECTIONS = new Set(["Exe", "Msi", "Script", "Dll", "Appx"]);
+const RULE_TAG_TO_TYPE = {
+  "FilePathRule": "FilePath",
+  "FilePublisherRule": "FilePublisher",
+  "FileHashRule": "FileHash",
+};
+
+const USER_WRITABLE_SUBSTRINGS = [
+  "\\windows\\temp",
+  "\\windows\\tasks",
+  "\\windows\\tracing",
+  "\\windows\\system32\\spool\\drivers\\color",
+  "\\windows\\system32\\spool\\printers",
+  "\\windows\\system32\\spool\\servers",
+  "\\windows\\system32\\tasks",
+  "\\windows\\system32\\fxstmp",
+  "\\windows\\system32\\com\\dmp",
+  "\\windows\\registration\\crmlog",
+  "\\windows\\debug\\wia",
+  "%temp%", "%tmp%", "%appdata%", "%localappdata%",
+  "\\appdata\\local", "\\appdata\\roaming", "\\appdata\\locallow",
+  "%programdata%", "\\programdata\\", "\\users\\public",
+];
+
+const LOLBIN_BASENAMES = new Set([
+  "atbroker.exe","bash.exe","cdb.exe","cmstp.exe","control.exe","cscript.exe",
+  "dnscmd.exe","forfiles.exe","hh.exe","ieexec.exe","installutil.exe",
+  "mavinject.exe","msbuild.exe","msdt.exe","mshta.exe","odbcconf.exe","pcwrun.exe",
+  "presentationhost.exe","regasm.exe","regsvcs.exe","regsvr32.exe","rundll32.exe",
+  "scriptrunner.exe","syncappvpublishingserver.exe","te.exe","verclsid.exe",
+  "wmic.exe","wscript.exe","wsl.exe","xwizard.exe",
+]);
+
+const KNOWN_RISK_FLAGS = [
+  "audit_only","user_writable_path","broad_wildcard_path","wildcard_path",
+  "wildcard_publisher","lolbin_path","has_exceptions","non_everyone_sid",
+];
+
+// =============================================================================
+// Parsing
+// =============================================================================
+
+class ParseError extends Error {}
+
+function checkXxe(rawText) {
+  const head = rawText.slice(0, 8192).toLowerCase();
+  if (head.includes("<!doctype") || head.includes("<!entity")) {
+    throw new ParseError("XML contains DOCTYPE/ENTITY declaration; refusing to parse (XXE prevention).");
+  }
+}
+
+function parseConditionElement(elem) {
+  const tag = elem.tagName;
+  if (tag === "FilePathCondition") {
+    return { type: "path", path: elem.getAttribute("Path") || "" };
+  }
+  if (tag === "FilePublisherCondition") {
+    const range = elem.getElementsByTagName("BinaryVersionRange")[0];
+    return {
+      type: "publisher",
+      publisher: elem.getAttribute("PublisherName") || "",
+      product: elem.getAttribute("ProductName") || "",
+      binary: elem.getAttribute("BinaryName") || "",
+      version_min: range ? (range.getAttribute("LowSection") || "*") : "*",
+      version_max: range ? (range.getAttribute("HighSection") || "*") : "*",
+    };
+  }
+  if (tag === "FileHashCondition") {
+    const hashes = [];
+    for (const h of elem.getElementsByTagName("FileHash")) {
+      const len = parseInt(h.getAttribute("SourceFileLength") || "0", 10);
+      hashes.push({
+        algorithm: h.getAttribute("Type") || "",
+        data: h.getAttribute("Data") || "",
+        source_file: h.getAttribute("SourceFileName") || "",
+        source_length: Number.isFinite(len) ? len : 0,
+      });
+    }
+    return { type: "hash", hashes };
+  }
+  return null;
+}
+
+function parseConditionsContainer(parent, tagName) {
+  const out = [];
+  if (!parent) return out;
+  const containers = parent.getElementsByTagName(tagName);
+  // only direct child containers
+  for (const c of containers) {
+    if (c.parentNode !== parent) continue;
+    for (const child of c.children) {
+      const cond = parseConditionElement(child);
+      if (cond) out.push(cond);
+    }
+  }
+  return out;
+}
+
+function summary(ruleType, conditions) {
+  if (!conditions.length) return "";
+  const c = conditions[0];
+  if (c.type === "path") return c.path || "";
+  if (c.type === "publisher") {
+    return [c.publisher || "*", c.product || "*", c.binary || "*"].join(" \\ ");
+  }
+  if (c.type === "hash" && c.hashes.length) {
+    return `${c.hashes[0].source_file || ""} (${c.hashes[0].algorithm || ""})`;
+  }
+  return "";
+}
+
+// FNV-1a 32-bit hash for stable rule ids (mirrors role of sha1 in Python).
+function fnv1a(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+function stableRuleId(coll, ruleType, action, sid, conds, excs) {
+  const canonical = JSON.stringify({ c: coll, t: ruleType, a: action, s: sid, cond: conds, exc: excs });
+  return fnv1a(canonical);
+}
+
+function resolveSid(sid) {
+  return WELL_KNOWN_SIDS[sid] || null;
+}
+
+function parseRuleElement(elem, collectionType) {
+  const ruleType = RULE_TAG_TO_TYPE[elem.tagName];
+  if (!ruleType) return null;
+  const sid = elem.getAttribute("UserOrGroupSid") || "";
+  const action = elem.getAttribute("Action") || "";
+  const conditions = parseConditionsContainer(elem, "Conditions");
+  const exceptions = parseConditionsContainer(elem, "Exceptions");
+  return {
+    id: stableRuleId(collectionType, ruleType, action, sid, conditions, exceptions),
+    collection: collectionType,
+    rule_type: ruleType,
+    action,
+    name: elem.getAttribute("Name") || "",
+    description: elem.getAttribute("Description") || "",
+    user_or_group_sid: sid,
+    user_or_group_name: resolveSid(sid),
+    conditions,
+    exceptions,
+    summary: summary(ruleType, conditions),
+  };
+}
+
+function parsePolicy(rawText, sourceFile) {
+  checkXxe(rawText);
+  const doc = new DOMParser().parseFromString(rawText, "application/xml");
+  const err = doc.getElementsByTagName("parsererror")[0];
+  if (err) throw new ParseError("Invalid XML: " + err.textContent);
+  const root = doc.documentElement;
+  if (!root || root.tagName !== "AppLockerPolicy") {
+    throw new ParseError(`Root element is ${root && root.tagName}, expected AppLockerPolicy.`);
+  }
+
+  const collections = [];
+  const rules = [];
+  for (const coll of root.getElementsByTagName("RuleCollection")) {
+    if (coll.parentNode !== root) continue;
+    const type = coll.getAttribute("Type") || "";
+    if (!VALID_COLLECTIONS.has(type)) continue;
+    const enforcement = coll.getAttribute("EnforcementMode") || "NotConfigured";
+    let count = 0;
+    for (const child of coll.children) {
+      if (RULE_TAG_TO_TYPE[child.tagName]) {
+        const rule = parseRuleElement(child, type);
+        if (rule) { rules.push(rule); count++; }
+      }
+    }
+    collections.push({ type, enforcement_mode: enforcement, rule_count: count });
+  }
+
+  return {
+    metadata: {
+      schema_version: SCHEMA_VERSION,
+      source_file: sourceFile || null,
+      parsed_at: new Date().toISOString(),
+    },
+    collections, rules,
+  };
+}
+
+// =============================================================================
+// Risk analysis
+// =============================================================================
+
+function normalizeForMatch(p) {
+  return p.toLowerCase()
+    .replaceAll("%systemroot%", "\\windows")
+    .replaceAll("%windir%", "\\windows");
+}
+
+function isUserWritable(path) {
+  if (!path) return false;
+  const p = normalizeForMatch(path);
+  return USER_WRITABLE_SUBSTRINGS.some(sub => p.includes(sub));
+}
+
+function isBroadWildcard(path) {
+  if (!path) return false;
+  if (path.startsWith("*")) return true;
+  return path.includes("\\*\\");
+}
+
+function isWildcard(path) {
+  return !!path && path.includes("*");
+}
+
+function isLolbin(path) {
+  if (!path) return false;
+  const sep = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  const basename = (sep === -1 ? path : path.slice(sep + 1)).toLowerCase();
+  return LOLBIN_BASENAMES.has(basename);
+}
+
+function flagsForRule(rule, collMode) {
+  const flags = new Set();
+  if (collMode[rule.collection] === "AuditOnly") flags.add("audit_only");
+  if (rule.exceptions && rule.exceptions.length) flags.add("has_exceptions");
+  if (rule.user_or_group_sid && rule.user_or_group_sid !== EVERYONE_SID) flags.add("non_everyone_sid");
+  for (const cond of rule.conditions || []) {
+    if (cond.type === "path") {
+      if (isUserWritable(cond.path)) flags.add("user_writable_path");
+      if (isBroadWildcard(cond.path)) flags.add("broad_wildcard_path");
+      if (isWildcard(cond.path)) flags.add("wildcard_path");
+      if (isLolbin(cond.path)) flags.add("lolbin_path");
+    } else if (cond.type === "publisher") {
+      const pub = (cond.publisher || "").trim();
+      if (pub === "" || pub === "*") flags.add("wildcard_publisher");
+    }
+  }
+  return [...flags].sort();
+}
+
+function enrichWithRiskFlags(policy) {
+  const collMode = {};
+  const collCount = {};
+  for (const c of policy.collections) {
+    collMode[c.type] = c.enforcement_mode;
+    collCount[c.type] = c.rule_count || 0;
+  }
+  const policyFlags = [];
+  if ((collCount.Dll || 0) === 0) policyFlags.push("missing_dll_collection");
+  policy.metadata = policy.metadata || {};
+  policy.metadata.policy_flags = policyFlags;
+  for (const r of policy.rules) {
+    r.risk_flags = flagsForRule(r, collMode);
+  }
+  return policy;
+}
+
+// =============================================================================
+// Filtering
+// =============================================================================
+
+function searchableBlob(rule) {
+  return [
+    rule.name || "", rule.description || "", rule.summary || "",
+    rule.user_or_group_sid || "", rule.user_or_group_name || "",
+    JSON.stringify(rule.conditions || []),
+    JSON.stringify(rule.exceptions || []),
+  ].join("\n").toLowerCase();
+}
+
+const FACET_KEYS = ["collection", "action", "rule_type", "flag", "sid", "exceptions"];
+
+function ruleFacetValue(rule, key) {
+  if (key === "collection") return rule.collection;
+  if (key === "action") return rule.action;
+  if (key === "rule_type") return rule.rule_type;
+  if (key === "sid") return rule.user_or_group_sid;
+  if (key === "flag") return rule.risk_flags || [];
+  if (key === "exceptions") return (rule.exceptions && rule.exceptions.length) ? "with" : "without";
+  return null;
+}
+
+function valueIntersects(ruleVal, values) {
+  if (Array.isArray(ruleVal)) return ruleVal.some(v => values.includes(v));
+  return values.includes(ruleVal);
+}
+
+function isEmptyGroup(g) {
+  for (const v of Object.values(g.include || {})) if (v && v.length) return false;
+  for (const v of Object.values(g.exclude || {})) if (v && v.length) return false;
+  return true;
+}
+
+function ruleMatchesGroup(rule, group) {
+  for (const [key, vals] of Object.entries(group.include || {})) {
+    if (!vals || !vals.length) continue;
+    if (!valueIntersects(ruleFacetValue(rule, key), vals)) return false;
+  }
+  for (const [key, vals] of Object.entries(group.exclude || {})) {
+    if (!vals || !vals.length) continue;
+    if (valueIntersects(ruleFacetValue(rule, key), vals)) return false;
+  }
+  return true;
+}
+
+function applyFilters(rules, st) {
+  const search = (st.search || "").toLowerCase();
+  const activeGroups = (st.groups || []).filter(g => !isEmptyGroup(g));
+  return rules.filter(r => {
+    if (search && !searchableBlob(r).includes(search)) return false;
+    if (!activeGroups.length) return true;
+    return activeGroups.some(g => ruleMatchesGroup(r, g));
+  });
+}
+
+// =============================================================================
+// Presets
+// =============================================================================
+
+const BUILTIN_PRESETS = [
+  { name: "🔓 Broad path allows", groups: [{ include: { action: ["Allow"], flag: ["broad_wildcard_path"] }, exclude: {} }] },
+  { name: "🪤 LOLBin allows", groups: [{ include: { action: ["Allow"], flag: ["lolbin_path"] }, exclude: {} }] },
+  { name: "🦠 User-writable allows", groups: [{ include: { action: ["Allow"], flag: ["user_writable_path"] }, exclude: {} }] },
+  { name: "⚠️ AuditOnly rules", groups: [{ include: { flag: ["audit_only"] }, exclude: {} }] },
+  { name: "📜 Wildcard publishers", groups: [{ include: { flag: ["wildcard_publisher"] }, exclude: {} }] },
+  { name: "🪟 Allows with exceptions", groups: [{ include: { action: ["Allow"], flag: ["has_exceptions"] }, exclude: {} }] },
+  { name: "👥 Non-Everyone allows", groups: [{ include: { action: ["Allow"], flag: ["non_everyone_sid"] }, exclude: {} }] },
+];
+
+function loadSavedPresets() {
+  try { return JSON.parse(localStorage.getItem("applocker.presets") || "[]") || []; }
+  catch (e) { return []; }
+}
+function saveSavedPresets() {
+  try { localStorage.setItem("applocker.presets", JSON.stringify(state.savedPresets)); }
+  catch (e) {}
+}
+
+// =============================================================================
+// State + render
+// =============================================================================
+
+function loadColWidths() {
+  try { return JSON.parse(localStorage.getItem("applocker.colWidths") || "{}") || {}; }
+  catch (e) { return {}; }
+}
+
+function saveColWidths() {
+  try { localStorage.setItem("applocker.colWidths", JSON.stringify(state.colWidths)); }
+  catch (e) {}
+}
+
+function emptyGroup() { return { include: {}, exclude: {} }; }
+
+const state = {
+  policy: null,
+  search: "",
+  groups: [emptyGroup()],
+  previousGroups: null,
+  savedPresets: loadSavedPresets(),
+  sort: { field: "collection", dir: 1 },
+  colWidths: loadColWidths(),
+};
+
+function pushUndoSnapshot() {
+  state.previousGroups = JSON.parse(JSON.stringify(state.groups));
+}
+
+function addGroup() { state.groups.push(emptyGroup()); render(); }
+
+function removeGroup(idx) {
+  state.groups.splice(idx, 1);
+  if (!state.groups.length) state.groups.push(emptyGroup());
+  render();
+}
+
+function toggleFacet(group, key, val, mode) {
+  const inc = (group.include[key] || []).slice();
+  const exc = (group.exclude[key] || []).slice();
+  if (mode === "include") {
+    if (inc.includes(val)) {
+      group.include[key] = inc.filter(v => v !== val);
+    } else {
+      group.exclude[key] = exc.filter(v => v !== val);
+      group.include[key] = [...inc, val];
+    }
+  } else {
+    if (exc.includes(val)) {
+      group.exclude[key] = exc.filter(v => v !== val);
+    } else {
+      group.include[key] = inc.filter(v => v !== val);
+      group.exclude[key] = [...exc, val];
+    }
+  }
+  if (group.include[key] && !group.include[key].length) delete group.include[key];
+  if (group.exclude[key] && !group.exclude[key].length) delete group.exclude[key];
+  render();
+}
+
+function clearAll() {
+  pushUndoSnapshot();
+  state.groups = [emptyGroup()];
+  render();
+}
+
+function applyPreset(preset) {
+  pushUndoSnapshot();
+  const cloned = JSON.parse(JSON.stringify(preset.groups || []));
+  state.groups = cloned.length ? cloned : [emptyGroup()];
+  render();
+}
+
+function undoFilter() {
+  if (!state.previousGroups) return;
+  state.groups = state.previousGroups;
+  state.previousGroups = null;
+  render();
+}
+
+function saveCurrentPreset() {
+  const allEmpty = state.groups.every(isEmptyGroup);
+  if (allEmpty) { alert("All groups are empty — nothing to save."); return; }
+  const name = prompt("Preset name:");
+  if (!name) return;
+  state.savedPresets = state.savedPresets.filter(p => p.name !== name);
+  state.savedPresets.push({ name, groups: JSON.parse(JSON.stringify(state.groups)) });
+  saveSavedPresets();
+  render();
+}
+
+function deleteSavedPreset(name) {
+  if (!confirm(`Delete preset "${name}"?`)) return;
+  state.savedPresets = state.savedPresets.filter(p => p.name !== name);
+  saveSavedPresets();
+  render();
+}
+
+const DEFAULT_COL_WIDTHS = {
+  collection: 90, action: 80, rule_type: 110,
+  principal: 180, name: 220, summary: 320,
+  flags: 220, exc: 56,
+};
+const MIN_COL_WIDTH = 32;
+
+function getCol(tbl, fieldKey) {
+  return tbl.querySelector(`colgroup col[data-field="${fieldKey}"]`);
+}
+
+function recalcTableWidth(tbl) {
+  let total = 0;
+  for (const col of tbl.querySelectorAll("colgroup col")) {
+    total += parseInt(col.style.width, 10) || 0;
+  }
+  tbl.style.width = total + "px";
+}
+
+/** Stretch col widths so their sum == container width (called on render
+ *  and on window resize). Preserves the relative size each column had. */
+function fitColsToContainer(tbl) {
+  const container = tbl.parentElement;
+  if (!container) return;
+  const containerW = container.clientWidth;
+  const cols = [...tbl.querySelectorAll("colgroup col")];
+  if (!cols.length || containerW <= 0) return;
+  const widths = cols.map(c => parseInt(c.style.width, 10) || 0);
+  const sum = widths.reduce((a, b) => a + b, 0);
+  if (sum <= 0) return;
+  if (Math.abs(sum - containerW) < 2) { recalcTableWidth(tbl); return; }
+  const ratio = containerW / sum;
+  let assigned = 0;
+  cols.forEach((c, i) => {
+    let w;
+    if (i === cols.length - 1) {
+      w = Math.max(MIN_COL_WIDTH, containerW - assigned);
+    } else {
+      w = Math.max(MIN_COL_WIDTH, Math.round(widths[i] * ratio));
+      assigned += w;
+    }
+    c.style.width = w + "px";
+  });
+  recalcTableWidth(tbl);
+}
+
+function installResizer(th, fieldKey) {
+  const handle = document.createElement("div");
+  handle.className = "col-resizer";
+  handle.addEventListener("click", e => e.stopPropagation());
+  handle.addEventListener("mousedown", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const tbl = th.closest("table");
+    const col = getCol(tbl, fieldKey);
+    if (!col) return;
+    const startW = parseInt(col.style.width, 10) || th.offsetWidth;
+    // adjacent column to compensate; if absent (last column), grow freely
+    const nextCol = col.nextElementSibling;
+    const nextField = nextCol ? nextCol.dataset.field : null;
+    const startNextW = nextCol ? (parseInt(nextCol.style.width, 10) || 0) : 0;
+    if (tbl) tbl.classList.add("resizing");
+
+    function onMove(ev) {
+      let dx = ev.clientX - startX;
+      let newW = Math.max(MIN_COL_WIDTH, startW + dx);
+      if (nextCol) {
+        // adjacent compensation: pair sum stays constant
+        let newNextW = startNextW - (newW - startW);
+        if (newNextW < MIN_COL_WIDTH) {
+          newNextW = MIN_COL_WIDTH;
+          newW = startW + (startNextW - MIN_COL_WIDTH);
+        }
+        col.style.width = newW + "px";
+        nextCol.style.width = newNextW + "px";
+      } else {
+        // last column: free grow (table width grows, scroll appears)
+        col.style.width = newW + "px";
+      }
+      recalcTableWidth(tbl);
+    }
+    function onUp() {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      state.colWidths[fieldKey] = parseInt(col.style.width, 10) || startW;
+      if (nextCol && nextField) {
+        state.colWidths[nextField] = parseInt(nextCol.style.width, 10) || startNextW;
+      }
+      saveColWidths();
+      // keep `resizing` flag for one tick so the trailing click on th
+      // (browser dispatches it after mouseup) is suppressed by the sort handler
+      setTimeout(() => { if (tbl) tbl.classList.remove("resizing"); }, 50);
+    }
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  });
+  th.appendChild(handle);
+}
+
+const $ = sel => document.querySelector(sel);
+
+function principal(r) {
+  return r.user_or_group_name || r.user_or_group_sid || "";
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function buildFacet(group, key, title, items) {
+  const div = document.createElement("div");
+  const h = document.createElement("h2"); h.textContent = title; div.appendChild(h);
+  const inc = new Set(group.include[key] || []);
+  const exc = new Set(group.exclude[key] || []);
+  for (const [val, count] of items) {
+    const f = document.createElement("div"); f.className = "facet";
+    let st = "off";
+    if (inc.has(val)) st = "include";
+    else if (exc.has(val)) st = "exclude";
+    f.dataset.state = st;
+    const tri = st === "include" ? "✓" : st === "exclude" ? "✗" : "·";
+    f.innerHTML = `<span class="tri">${tri}</span> <span>${escapeHtml(val)}</span><span class="count">${count}</span>`;
+    f.title = "Left click: include · Right click: exclude";
+    f.addEventListener("click", e => { e.preventDefault(); toggleFacet(group, key, val, "include"); });
+    f.addEventListener("contextmenu", e => { e.preventDefault(); toggleFacet(group, key, val, "exclude"); });
+    div.appendChild(f);
+  }
+  return div;
+}
+
+function counter(rules, fn) {
+  const m = new Map();
+  for (const r of rules) {
+    const v = fn(r);
+    if (Array.isArray(v)) v.forEach(x => m.set(x, (m.get(x) || 0) + 1));
+    else if (v != null && v !== "") m.set(v, (m.get(v) || 0) + 1);
+  }
+  return [...m.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+}
+
+function renderHeader() {
+  const p = state.policy;
+  if (!p) { $("#meta").textContent = "no policy loaded"; return; }
+  const collSummary = p.collections.map(c => `${c.type}=${c.rule_count}/${c.enforcement_mode}`).join("  ");
+  const pflags = (p.metadata.policy_flags || []).join(", ") || "none";
+  $("#meta").innerHTML = `${p.rules.length} rules · ${collSummary} · policy flags: ${pflags}`;
+  $("#btn-csv").disabled = false;
+  $("#btn-json").disabled = false;
+}
+
+function renderFacets() {
+  if (!state.groups.length) state.groups.push(emptyGroup());
+  const aside = document.createElement("aside");
+
+  const search = document.createElement("input");
+  search.className = "search"; search.placeholder = "search…"; search.value = state.search;
+  search.oninput = e => { state.search = e.target.value; render(); };
+  aside.appendChild(search);
+
+  const btnRow = document.createElement("div"); btnRow.className = "btn-row";
+  const btnSave = document.createElement("button"); btnSave.textContent = "Save preset";
+  btnSave.onclick = saveCurrentPreset;
+  const btnUndo = document.createElement("button"); btnUndo.textContent = "Undo";
+  btnUndo.disabled = !state.previousGroups;
+  btnUndo.onclick = undoFilter;
+  const btnClear = document.createElement("button"); btnClear.textContent = "Clear all";
+  btnClear.onclick = clearAll;
+  btnRow.appendChild(btnSave); btnRow.appendChild(btnUndo); btnRow.appendChild(btnClear);
+  aside.appendChild(btnRow);
+
+  const builtH = document.createElement("h2"); builtH.textContent = "Built-in presets"; aside.appendChild(builtH);
+  for (const p of BUILTIN_PRESETS) {
+    const row = document.createElement("div"); row.className = "preset-row";
+    row.innerHTML = `<span>${escapeHtml(p.name)}</span>`;
+    row.onclick = () => applyPreset(p);
+    aside.appendChild(row);
+  }
+
+  if (state.savedPresets.length) {
+    const savedH = document.createElement("h2"); savedH.textContent = "Saved presets"; aside.appendChild(savedH);
+    for (const p of state.savedPresets) {
+      const row = document.createElement("div"); row.className = "preset-row";
+      row.innerHTML = `<span>${escapeHtml(p.name)}</span><span class="delete" title="Delete preset">×</span>`;
+      row.querySelector(".delete").onclick = e => { e.stopPropagation(); deleteSavedPreset(p.name); };
+      row.onclick = () => applyPreset(p);
+      aside.appendChild(row);
+    }
+  }
+
+  const allRules = state.policy.rules;
+  const facetSpecs = [
+    ["Collection", "collection", () => counter(allRules, r => r.collection)],
+    ["Action", "action", () => counter(allRules, r => r.action)],
+    ["Rule type", "rule_type", () => counter(allRules, r => r.rule_type)],
+    ["Risk flag", "flag", () => counter(allRules, r => r.risk_flags)],
+    ["Principal", "sid", () => counter(allRules, r => r.user_or_group_sid)],
+    ["Exceptions", "exceptions", () => ([
+      ["with", allRules.filter(r => r.exceptions && r.exceptions.length).length],
+      ["without", allRules.filter(r => !r.exceptions || !r.exceptions.length).length],
+    ])],
+  ];
+
+  state.groups.forEach((group, idx) => {
+    const card = document.createElement("div"); card.className = "group";
+    const head = document.createElement("div"); head.className = "group-header";
+    const title = document.createElement("h3"); title.textContent = `Group ${idx + 1}`;
+    head.appendChild(title);
+    if (state.groups.length > 1) {
+      const rm = document.createElement("span"); rm.className = "remove-group"; rm.textContent = "×";
+      rm.title = "Remove group"; rm.onclick = () => removeGroup(idx);
+      head.appendChild(rm);
+    }
+    card.appendChild(head);
+    for (const [t, k, getItems] of facetSpecs) {
+      card.appendChild(buildFacet(group, k, t, getItems()));
+    }
+    aside.appendChild(card);
+  });
+
+  const addBtn = document.createElement("button");
+  addBtn.className = "add-group-btn";
+  addBtn.textContent = "+ Add group (OR)";
+  addBtn.onclick = addGroup;
+  aside.appendChild(addBtn);
+
+  return aside;
+}
+
+function badge(text, cls = "") {
+  const span = document.createElement("span");
+  span.className = "badge " + cls; span.textContent = text;
+  return span;
+}
+
+function condText(cond) {
+  if (cond.type === "path") return `path: ${cond.path}`;
+  if (cond.type === "publisher") return `publisher: ${cond.publisher} \\ ${cond.product} \\ ${cond.binary} (v ${cond.version_min}..${cond.version_max})`;
+  if (cond.type === "hash") return cond.hashes.map(h => `hash[${h.algorithm}]: ${h.source_file} ${h.data}`).join("\n");
+  return JSON.stringify(cond);
+}
+
+function renderTable(filteredRules) {
+  const sec = document.createElement("section"); sec.className = "body";
+  if (!filteredRules.length) {
+    sec.innerHTML = `<div class="empty">no rules match the current filters</div>`;
+    return sec;
+  }
+  const t = document.createElement("table");
+  const cols = [
+    ["collection", "Collection"],
+    ["action", "Action"],
+    ["rule_type", "Type"],
+    ["principal", "Principal"],
+    ["name", "Name"],
+    ["summary", "Summary"],
+    ["flags", "Risk flags"],
+    ["exc", "Exc"],
+  ];
+  // <colgroup> drives column widths under table-layout: fixed
+  const colgroup = document.createElement("colgroup");
+  let totalWidth = 0;
+  for (const [k] of cols) {
+    const col = document.createElement("col");
+    col.dataset.field = k;
+    const w = state.colWidths[k] || DEFAULT_COL_WIDTHS[k] || 100;
+    col.style.width = w + "px";
+    totalWidth += w;
+    colgroup.appendChild(col);
+  }
+  t.appendChild(colgroup);
+  t.style.width = totalWidth + "px";
+  // after the table is mounted, stretch columns to fill the container
+  // (sum of widths becomes equal to containerWidth, so table is never narrower
+  // than the section). Done in a microtask because parent.clientWidth needs
+  // the element to be in DOM.
+  requestAnimationFrame(() => fitColsToContainer(t));
+
+  const thead = document.createElement("thead");
+  const trh = document.createElement("tr");
+  for (const [k, label] of cols) {
+    const th = document.createElement("th"); th.textContent = label;
+    th.onclick = () => {
+      // suppress click that follows a column-resize drag
+      if (th.closest("table").classList.contains("resizing")) return;
+      if (state.sort.field === k) state.sort.dir *= -1;
+      else { state.sort.field = k; state.sort.dir = 1; }
+      render();
+    };
+    if (state.sort.field === k) th.textContent += state.sort.dir > 0 ? " ▲" : " ▼";
+    installResizer(th, k);
+    trh.appendChild(th);
+  }
+  thead.appendChild(trh); t.appendChild(thead);
+
+  const sortKey = state.sort.field;
+  const dir = state.sort.dir;
+  const sorted = [...filteredRules].sort((a, b) => {
+    const va = String(sortVal(a, sortKey));
+    const vb = String(sortVal(b, sortKey));
+    return va.localeCompare(vb) * dir;
+  });
+
+  const tbody = document.createElement("tbody");
+  for (const r of sorted) {
+    const tr = document.createElement("tr");
+
+    const tdColl = document.createElement("td"); tdColl.textContent = r.collection; tr.appendChild(tdColl);
+
+    const tdAction = document.createElement("td");
+    tdAction.appendChild(badge(r.action, r.action.toLowerCase()));
+    tr.appendChild(tdAction);
+
+    const tdType = document.createElement("td"); tdType.textContent = r.rule_type; tr.appendChild(tdType);
+
+    const tdP = document.createElement("td"); tdP.textContent = principal(r); tr.appendChild(tdP);
+
+    const tdName = document.createElement("td"); tdName.textContent = r.name; tr.appendChild(tdName);
+
+    const tdSum = document.createElement("td"); tdSum.className = "summary"; tdSum.textContent = r.summary || ""; tr.appendChild(tdSum);
+
+    const tdFlags = document.createElement("td");
+    for (const f of r.risk_flags || []) tdFlags.appendChild(badge(f, "risk"));
+    tr.appendChild(tdFlags);
+
+    const tdExc = document.createElement("td");
+    tdExc.textContent = (r.exceptions && r.exceptions.length) ? r.exceptions.length : "";
+    tr.appendChild(tdExc);
+
+    tr.style.cursor = "pointer";
+    tr.onclick = () => toggleDetails(tr, r);
+
+    tbody.appendChild(tr);
+  }
+  t.appendChild(tbody);
+  sec.appendChild(t);
+  return sec;
+}
+
+function sortVal(r, key) {
+  if (key === "principal") return principal(r);
+  if (key === "flags") return (r.risk_flags || []).join(",");
+  if (key === "exc") return (r.exceptions || []).length;
+  return r[key] || "";
+}
+
+function toggleDetails(tr, r) {
+  const next = tr.nextElementSibling;
+  if (next && next.dataset.detailsFor === r.id) {
+    next.remove();
+    return;
+  }
+  // remove any other open details rows
+  document.querySelectorAll("tr[data-details-for]").forEach(x => x.remove());
+
+  const detailRow = document.createElement("tr");
+  detailRow.dataset.detailsFor = r.id;
+  const td = document.createElement("td"); td.colSpan = 8;
+  td.style.background = "var(--bg-2)";
+  const kv = document.createElement("div"); kv.className = "kv";
+  const rows = [
+    ["id", r.id],
+    ["description", r.description || "(empty)"],
+    ["sid", r.user_or_group_sid + (r.user_or_group_name ? `  (${r.user_or_group_name})` : "")],
+    ["conditions", ""],
+    ["exceptions", ""],
+  ];
+  for (const [k, v] of rows) {
+    const dk = document.createElement("div"); dk.className = "k"; dk.textContent = k;
+    const dv = document.createElement("div"); dv.textContent = v;
+    kv.appendChild(dk); kv.appendChild(dv);
+  }
+  td.appendChild(kv);
+
+  const condBox = document.createElement("pre"); condBox.className = "cond";
+  condBox.textContent = "conditions:\n" + (r.conditions.length ? r.conditions.map(condText).join("\n") : "(none)");
+  td.appendChild(condBox);
+  if (r.exceptions && r.exceptions.length) {
+    const excBox = document.createElement("pre"); excBox.className = "cond";
+    excBox.textContent = "exceptions:\n" + r.exceptions.map(condText).join("\n");
+    td.appendChild(excBox);
+  }
+  detailRow.appendChild(td);
+  tr.parentNode.insertBefore(detailRow, tr.nextElementSibling);
+}
+
+function render() {
+  const main = $("#main");
+  main.innerHTML = "";
+  if (!state.policy) {
+    const drop = document.createElement("div");
+    drop.id = "drop";
+    drop.innerHTML = `<div>drop AppLocker policy XML or normalized JSON here, or click to choose<br><small>(produced by <code>Get-AppLockerPolicy -Effective -Xml</code> or <code>applocker.py parse</code>)</small></div>`;
+    drop.onclick = () => $("#file").click();
+    main.appendChild(drop);
+    renderHeader();
+    return;
+  }
+  renderHeader();
+  const filtered = applyFilters(state.policy.rules, state);
+  main.appendChild(renderFacets());
+  main.appendChild(renderTable(filtered));
+}
+
+// =============================================================================
+// Loading + export
+// =============================================================================
+
+async function handleFile(file) {
+  const text = await file.text();
+  let policy;
+  try {
+    if (text.trim().startsWith("{")) {
+      policy = JSON.parse(text);
+      if (!policy.rules || !policy.collections) {
+        throw new Error("JSON does not look like a parsed AppLocker policy.");
+      }
+    } else {
+      policy = parsePolicy(text, file.name);
+    }
+    enrichWithRiskFlags(policy);
+    state.policy = policy;
+    render();
+  } catch (e) {
+    alert("Failed to load: " + (e && e.message ? e.message : e));
+  }
+}
+
+function wireFileInput() {
+  const input = $("#file");
+  if (input) input.addEventListener("change", e => {
+    const file = e.target.files[0];
+    // reset value so picking the same file again still fires `change`
+    e.target.value = "";
+    if (file) handleFile(file);
+  });
+  document.body.addEventListener("dragover", e => { e.preventDefault(); });
+  document.body.addEventListener("drop", e => {
+    e.preventDefault();
+    if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+  });
+}
+
+function downloadBlob(content, mime, filename) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function csvEscape(v) {
+  const s = String(v == null ? "" : v);
+  if (/[",\n]/.test(s)) return '"' + s.replaceAll('"', '""') + '"';
+  return s;
+}
+
+function exportFiltered(format) {
+  if (!state.policy) return;
+  const rules = applyFilters(state.policy.rules, state);
+  if (format === "json") {
+    downloadBlob(JSON.stringify(rules, null, 2), "application/json", "applocker-filtered.json");
+    return;
+  }
+  const cols = ["id","collection","action","rule_type","name","user_or_group_sid","user_or_group_name","summary","risk_flags","exception_count"];
+  const lines = [cols.join(",")];
+  for (const r of rules) {
+    const row = [
+      r.id, r.collection, r.action, r.rule_type, r.name,
+      r.user_or_group_sid, r.user_or_group_name || "",
+      r.summary, (r.risk_flags || []).join("|"),
+      (r.exceptions || []).length,
+    ].map(csvEscape).join(",");
+    lines.push(row);
+  }
+  downloadBlob(lines.join("\n") + "\n", "text/csv", "applocker-filtered.csv");
+}
+
+// =============================================================================
+// Boot
+// =============================================================================
+
+$("#btn-load").onclick = () => $("#file").click();
+$("#btn-csv").onclick = () => exportFiltered("csv");
+$("#btn-json").onclick = () => exportFiltered("json");
+$("#btn-filters").onclick = () => document.body.classList.toggle("sidebar-open");
+$("#overlay").onclick = () => document.body.classList.remove("sidebar-open");
+window.addEventListener("keydown", e => {
+  if (e.key === "Escape") document.body.classList.remove("sidebar-open");
+});
+let resizeRefitTimer = null;
+window.addEventListener("resize", () => {
+  if (resizeRefitTimer) clearTimeout(resizeRefitTimer);
+  resizeRefitTimer = setTimeout(() => {
+    const tbl = document.querySelector("section.body table");
+    if (tbl) fitColsToContainer(tbl);
+  }, 100);
+});
+wireFileInput();
+render();
+
+</script>
+</body>
+</html>

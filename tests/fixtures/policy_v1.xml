@@ -1,0 +1,36 @@
+<AppLockerPolicy Version="1">
+  <RuleCollection Type="Exe" EnforcementMode="Enabled">
+    <FilePathRule Id="33333333-0000-0000-0000-000000000001"
+                  Name="Allow PF"
+                  Description="Original description"
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="%PROGRAMFILES%\*" />
+      </Conditions>
+    </FilePathRule>
+    <FilePathRule Id="33333333-0000-0000-0000-000000000002"
+                  Name="Will be removed"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="C:\Legacy\*" />
+      </Conditions>
+    </FilePathRule>
+    <FilePublisherRule Id="33333333-0000-0000-0000-000000000003"
+                       Name="Vendor pub"
+                       Description=""
+                       UserOrGroupSid="S-1-1-0"
+                       Action="Allow">
+      <Conditions>
+        <FilePublisherCondition PublisherName="O=Vendor, C=US"
+                                ProductName="App"
+                                BinaryName="app.exe">
+          <BinaryVersionRange LowSection="1.0.0.0" HighSection="2.0.0.0" />
+        </FilePublisherCondition>
+      </Conditions>
+    </FilePublisherRule>
+  </RuleCollection>
+  <RuleCollection Type="Dll" EnforcementMode="Enabled" />
+</AppLockerPolicy>

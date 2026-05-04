@@ -1,0 +1,93 @@
+<AppLockerPolicy Version="1">
+  <RuleCollection Type="Exe" EnforcementMode="AuditOnly">
+    <FilePathRule Id="11111111-0000-0000-0000-000000000001"
+                  Name="User-writable Temp"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="%WINDIR%\Temp\*" />
+      </Conditions>
+    </FilePathRule>
+    <FilePathRule Id="11111111-0000-0000-0000-000000000002"
+                  Name="User-writable AppData"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="%LOCALAPPDATA%\Programs\app.exe" />
+      </Conditions>
+    </FilePathRule>
+    <FilePathRule Id="11111111-0000-0000-0000-000000000003"
+                  Name="Broad wildcard prefix"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="*\thing.exe" />
+      </Conditions>
+    </FilePathRule>
+    <FilePathRule Id="11111111-0000-0000-0000-000000000004"
+                  Name="Broad wildcard middle"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="C:\Apps\*\bin\app.exe" />
+      </Conditions>
+    </FilePathRule>
+    <FilePathRule Id="11111111-0000-0000-0000-000000000005"
+                  Name="LOLBin mshta"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="C:\Windows\System32\mshta.exe" />
+      </Conditions>
+    </FilePathRule>
+    <FilePublisherRule Id="11111111-0000-0000-0000-000000000006"
+                       Name="Wildcard publisher"
+                       Description=""
+                       UserOrGroupSid="S-1-1-0"
+                       Action="Allow">
+      <Conditions>
+        <FilePublisherCondition PublisherName="*" ProductName="*" BinaryName="*">
+          <BinaryVersionRange LowSection="*" HighSection="*" />
+        </FilePublisherCondition>
+      </Conditions>
+    </FilePublisherRule>
+    <FilePathRule Id="11111111-0000-0000-0000-000000000007"
+                  Name="Has exceptions"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="C:\App\*" />
+      </Conditions>
+      <Exceptions>
+        <FilePathCondition Path="C:\App\bad.exe" />
+      </Exceptions>
+    </FilePathRule>
+    <FilePathRule Id="11111111-0000-0000-0000-000000000008"
+                  Name="Non-everyone admin allow"
+                  Description=""
+                  UserOrGroupSid="S-1-5-32-544"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="C:\Tools\admin.exe" />
+      </Conditions>
+    </FilePathRule>
+    <FilePathRule Id="11111111-0000-0000-0000-000000000009"
+                  Name="Plain safe path"
+                  Description=""
+                  UserOrGroupSid="S-1-1-0"
+                  Action="Allow">
+      <Conditions>
+        <FilePathCondition Path="C:\Program Files\Vendor\app.exe" />
+      </Conditions>
+    </FilePathRule>
+  </RuleCollection>
+  <RuleCollection Type="Msi" EnforcementMode="Enabled" />
+  <RuleCollection Type="Script" EnforcementMode="Enabled" />
+  <RuleCollection Type="Appx" EnforcementMode="Enabled" />
+</AppLockerPolicy>
