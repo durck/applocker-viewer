@@ -964,7 +964,7 @@ function autoSizeColumn(tbl, fieldKey) {
 function installResizer(th, fieldKey) {
   const handle = document.createElement("div");
   handle.className = "col-resizer";
-  handle.title = "drag = grow this column · Shift+drag = take from neighbour · double-click = auto-size";
+  handle.title = "drag = take from neighbour on the right · Shift+drag = grow freely (table may scroll) · double-click = auto-size";
   handle.addEventListener("click", e => e.stopPropagation());
   handle.addEventListener("dblclick", e => {
     e.preventDefault();
@@ -984,18 +984,21 @@ function installResizer(th, fieldKey) {
     const col = getCol(tbl, fieldKey);
     if (!col) return;
     const startW = parseInt(col.style.width, 10) || th.offsetWidth;
-    const compensateMode = e.shiftKey;
-    // adjacent column for compensation (Shift mode); irrelevant otherwise
+    const freeMode = e.shiftKey; // Shift = grow freely, table may scroll
     const nextCol = col.nextElementSibling;
     const nextField = nextCol ? nextCol.dataset.field : null;
+    const nextIsFiller = nextCol && !nextCol.nextElementSibling;
     const startNextW = nextCol ? (parseInt(nextCol.style.width, 10) || 0) : 0;
     if (tbl) tbl.classList.add("resizing");
 
     function onMove(ev) {
       let dx = ev.clientX - startX;
       let newW = Math.max(MIN_COL_WIDTH, startW + dx);
-      if (compensateMode && nextCol) {
-        // adjacent compensation: pair sum stays constant, others fixed
+      if (!freeMode && nextCol) {
+        // Default: adjacent compensation. The neighbour to the right shrinks
+        // or grows by exactly the same amount as the dragged column, so the
+        // total table width is preserved and the right edge stays glued to
+        // the section edge.
         let newNextW = startNextW - (newW - startW);
         if (newNextW < MIN_COL_WIDTH) {
           newNextW = MIN_COL_WIDTH;
@@ -1004,20 +1007,8 @@ function installResizer(th, fieldKey) {
         col.style.width = newW + "px";
         nextCol.style.width = newNextW + "px";
       } else {
-        // free-fit: the filler (last col) absorbs the delta. Clamp current
-        // column so the filler never goes below MIN, which keeps the right
-        // edge of the table glued to the section edge instead of growing
-        // off-screen.
-        const allCols = [...tbl.querySelectorAll("colgroup col")];
-        const last = allCols[allCols.length - 1];
-        let sumOthers = 0;
-        for (const c of allCols) {
-          if (c === col || c === last) continue;
-          sumOthers += parseInt(c.style.width, 10) || 0;
-        }
-        const containerW = tbl.parentElement.clientWidth;
-        const cap = containerW - sumOthers - MIN_COL_WIDTH;
-        if (cap >= MIN_COL_WIDTH) newW = Math.min(newW, cap);
+        // Shift+drag (or no neighbour): free grow; table will scroll if it
+        // exceeds the section width.
         col.style.width = newW + "px";
       }
       updateColumnLayout(tbl);
@@ -1026,7 +1017,9 @@ function installResizer(th, fieldKey) {
       document.removeEventListener("mousemove", onMove);
       document.removeEventListener("mouseup", onUp);
       state.colWidths[fieldKey] = parseInt(col.style.width, 10) || startW;
-      if (compensateMode && nextCol && nextField) {
+      // also persist neighbour's new width if it was changed and isn't the
+      // auto-managed filler
+      if (!freeMode && nextCol && nextField && !nextIsFiller) {
         state.colWidths[nextField] = parseInt(nextCol.style.width, 10) || startNextW;
       }
       saveColWidths();
