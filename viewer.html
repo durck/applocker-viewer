@@ -1532,6 +1532,13 @@ function toggleDetails(tr, r, diffItem) {
 
 function render() {
   const main = $("#main");
+  // preserve scroll positions across the rerender so toggling a facet
+  // (which rebuilds aside + section) doesn't bounce the user back to top
+  const oldAside = main.querySelector("aside");
+  const oldSection = main.querySelector("section.body");
+  const asideScroll = oldAside ? oldAside.scrollTop : 0;
+  const sectionScrollTop = oldSection ? oldSection.scrollTop : 0;
+  const sectionScrollLeft = oldSection ? oldSection.scrollLeft : 0;
   // wipe everything except the sidebar resizer (kept across renders)
   [...main.children].forEach(c => { if (c.id !== "sidebar-resizer") c.remove(); });
   if (!state.policy) {
@@ -1551,8 +1558,14 @@ function render() {
   } else {
     items = applyFilters(state.policy.rules, state);
   }
-  main.appendChild(renderFacets());
-  main.appendChild(renderTable(items));
+  const newAside = renderFacets();
+  const newSection = renderTable(items);
+  main.appendChild(newAside);
+  main.appendChild(newSection);
+  // restore scroll positions (aside + table)
+  newAside.scrollTop = asideScroll;
+  newSection.scrollTop = sectionScrollTop;
+  newSection.scrollLeft = sectionScrollLeft;
 }
 
 // =============================================================================
