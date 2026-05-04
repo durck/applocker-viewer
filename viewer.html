@@ -191,7 +191,9 @@
   table {
     border-collapse: collapse; font-size: 12px;
     table-layout: fixed;
-    width: auto;
+    width: 100%;
+    /* JS sets min-width = sum of explicit col widths so the table never
+       squeezes them; horizontal scroll appears when sum > container. */
   }
   th, td {
     text-align: left; padding: 8px 12px;
@@ -890,33 +892,22 @@ function getCol(tbl, fieldKey) {
   return tbl.querySelector(`colgroup col[data-field="${fieldKey}"]`);
 }
 
-// table.width is JS-managed: spacer column absorbs remaining space so the
-// table always glues to the section width. Triggered on every layout change
-// via ResizeObserver — no race conditions with rAF.
+// CSS keeps the table glued to section.body width via `width: 100%`. We only
+// keep `min-width` = sum of explicit column widths in sync, so when the user
+// makes columns wider than the section, a horizontal scroll appears instead
+// of squeezing the columns. When the section is wider than the sum, the
+// trailing spacer <col> (no width) absorbs the remainder under table-layout:
+// fixed — no JS recalc, no ResizeObserver, no race conditions.
 
-function recalcTableWidth(tbl) {
-  if (!tbl || !tbl.parentElement) return;
+function updateTableMinWidth(tbl) {
+  if (!tbl) return;
   const cols = [...tbl.querySelectorAll("colgroup col")];
-  const spacer = cols.find(c => c.dataset.field === "__spacer__");
-  let sumExplicit = 0;
+  let sum = 0;
   for (const c of cols) {
-    if (c === spacer) continue;
-    sumExplicit += parseInt(c.style.width, 10) || 0;
+    if (c.dataset.field === "__spacer__") continue;
+    sum += parseInt(c.style.width, 10) || 0;
   }
-  const containerW = tbl.parentElement.clientWidth;
-  const spacerW = Math.max(0, containerW - sumExplicit);
-  if (spacer) spacer.style.width = spacerW + "px";
-  tbl.style.width = (sumExplicit + spacerW) + "px";
-}
-
-// One ResizeObserver tied to whichever section.body exists currently.
-let activeTableRO = null;
-function attachTableResizeObserver(tbl) {
-  if (activeTableRO) { activeTableRO.disconnect(); activeTableRO = null; }
-  if (!tbl || !tbl.parentElement || typeof ResizeObserver === "undefined") return;
-  activeTableRO = new ResizeObserver(() => recalcTableWidth(tbl));
-  activeTableRO.observe(tbl.parentElement);
-  recalcTableWidth(tbl);
+  tbl.style.minWidth = sum + "px";
 }
 
 function measureColumnNaturalWidth(tbl, fieldKey) {
@@ -952,7 +943,7 @@ function autoSizeColumn(tbl, fieldKey) {
   col.style.width = finalW + "px";
   state.colWidths[fieldKey] = finalW;
   saveColWidths();
-  recalcTableWidth(tbl);
+  updateTableMinWidth(tbl);
 }
 
 function installResizer(th, fieldKey) {
@@ -1001,7 +992,7 @@ function installResizer(th, fieldKey) {
         // free grow: only this column changes; table grows, scroll appears
         col.style.width = newW + "px";
       }
-      recalcTableWidth(tbl);
+      updateTableMinWidth(tbl);
     }
     function onUp() {
       document.removeEventListener("mousemove", onMove);
@@ -1236,7 +1227,8 @@ function renderTable(filteredItems) {
   }
   const spacerCol = document.createElement("col");
   spacerCol.dataset.field = "__spacer__";
-  spacerCol.style.width = "0px"; // updated by recalcTableWidth as soon as mounted
+  // no width: table-layout:fixed gives this col all leftover space when the
+  // section is wider than min-width; collapses to 0 otherwise.
   colgroup.appendChild(spacerCol);
   t.appendChild(colgroup);
 
@@ -1322,9 +1314,7 @@ function renderTable(filteredItems) {
   }
   t.appendChild(tbody);
   sec.appendChild(t);
-  // ResizeObserver keeps the spacer in sync with section.body width
-  // (window resize, sidebar resize, DevTools — all caught natively).
-  requestAnimationFrame(() => attachTableResizeObserver(t));
+  updateTableMinWidth(t);
   return sec;
 }
 
