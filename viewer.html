@@ -72,6 +72,8 @@
   }
   button:hover, .btn:hover { background: var(--bg-4); border-color: var(--fg-dim); }
   button:disabled { opacity: 0.4; cursor: not-allowed; }
+  #btn-exit-diff { color: var(--accent); border-color: var(--accent); }
+  #btn-exit-diff:hover { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   #btn-filters { display: none; }
 
   /* layout */
@@ -196,11 +198,14 @@
   }
   th:hover { color: var(--accent); }
   .col-resizer {
-    position: absolute; right: 0; top: 0; bottom: 0; width: 6px;
+    position: absolute; right: 0; top: 0; bottom: 0; width: 8px;
     cursor: col-resize; background: transparent;
+    border-right: 2px solid transparent;
+    transition: border-color 80ms;
   }
-  .col-resizer:hover { background: var(--accent); opacity: 0.4; }
+  .col-resizer:hover { border-right-color: var(--accent); }
   table.resizing { cursor: col-resize; user-select: none; }
+  table.resizing .col-resizer { border-right-color: var(--accent); }
 
   tbody tr { transition: background 80ms; }
   tbody tr:hover { background: var(--bg-2); }
@@ -899,10 +904,57 @@ function fitColsToContainer(tbl) {
   recalcTableWidth(tbl);
 }
 
+function measureColumnNaturalWidth(tbl, fieldKey) {
+  const colNodes = [...tbl.querySelectorAll("colgroup col")];
+  const idx = colNodes.findIndex(c => c.dataset.field === fieldKey);
+  if (idx < 0) return null;
+  const ctx = document.createElement("canvas").getContext("2d");
+  const sample = tbl.querySelector(`tbody tr td:nth-child(${idx + 1})`)
+              || tbl.querySelector(`thead th:nth-child(${idx + 1})`);
+  if (!sample) return null;
+  const cs = getComputedStyle(sample);
+  ctx.font = cs.font || `${cs.fontSize} ${cs.fontFamily}`;
+  let max = 0;
+  // header
+  const th = tbl.querySelector(`thead th:nth-child(${idx + 1})`);
+  if (th) max = Math.max(max, ctx.measureText(th.textContent || "").width);
+  // body cells
+  for (const tr of tbl.querySelectorAll("tbody tr")) {
+    const td = tr.children[idx];
+    if (!td) continue;
+    max = Math.max(max, ctx.measureText(td.textContent || "").width);
+  }
+  // padding + border + ellipsis safety
+  return Math.ceil(max + 28);
+}
+
+function autoSizeColumn(tbl, fieldKey) {
+  const w = measureColumnNaturalWidth(tbl, fieldKey);
+  if (w == null) return;
+  const col = getCol(tbl, fieldKey);
+  if (!col) return;
+  const finalW = Math.max(MIN_COL_WIDTH, w);
+  col.style.width = finalW + "px";
+  state.colWidths[fieldKey] = finalW;
+  saveColWidths();
+  recalcTableWidth(tbl);
+}
+
 function installResizer(th, fieldKey) {
   const handle = document.createElement("div");
   handle.className = "col-resizer";
+  handle.title = "drag = grow this column · Shift+drag = take from neighbour · double-click = auto-size";
   handle.addEventListener("click", e => e.stopPropagation());
+  handle.addEventListener("dblclick", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    const tbl = th.closest("table");
+    if (tbl) {
+      tbl.classList.add("resizing");
+      autoSizeColumn(tbl, fieldKey);
+      setTimeout(() => tbl.classList.remove("resizing"), 50);
+    }
+  });
   handle.addEventListener("mousedown", e => {
     e.preventDefault();
     e.stopPropagation();
@@ -911,7 +963,8 @@ function installResizer(th, fieldKey) {
     const col = getCol(tbl, fieldKey);
     if (!col) return;
     const startW = parseInt(col.style.width, 10) || th.offsetWidth;
-    // adjacent column to compensate; if absent (last column), grow freely
+    const compensateMode = e.shiftKey;
+    // adjacent column for compensation (Shift mode); irrelevant otherwise
     const nextCol = col.nextElementSibling;
     const nextField = nextCol ? nextCol.dataset.field : null;
     const startNextW = nextCol ? (parseInt(nextCol.style.width, 10) || 0) : 0;
@@ -920,8 +973,8 @@ function installResizer(th, fieldKey) {
     function onMove(ev) {
       let dx = ev.clientX - startX;
       let newW = Math.max(MIN_COL_WIDTH, startW + dx);
-      if (nextCol) {
-        // adjacent compensation: pair sum stays constant
+      if (compensateMode && nextCol) {
+        // adjacent compensation: pair sum stays constant, others fixed
         let newNextW = startNextW - (newW - startW);
         if (newNextW < MIN_COL_WIDTH) {
           newNextW = MIN_COL_WIDTH;
@@ -930,7 +983,7 @@ function installResizer(th, fieldKey) {
         col.style.width = newW + "px";
         nextCol.style.width = newNextW + "px";
       } else {
-        // last column: free grow (table width grows, scroll appears)
+        // free grow: only this column changes; table grows, scroll appears
         col.style.width = newW + "px";
       }
       recalcTableWidth(tbl);
@@ -939,7 +992,7 @@ function installResizer(th, fieldKey) {
       document.removeEventListener("mousemove", onMove);
       document.removeEventListener("mouseup", onUp);
       state.colWidths[fieldKey] = parseInt(col.style.width, 10) || startW;
-      if (nextCol && nextField) {
+      if (compensateMode && nextCol && nextField) {
         state.colWidths[nextField] = parseInt(nextCol.style.width, 10) || startNextW;
       }
       saveColWidths();
@@ -1472,7 +1525,12 @@ $("#btn-json").onclick = () => exportFiltered("json");
 $("#btn-filters").onclick = () => document.body.classList.toggle("sidebar-open");
 $("#overlay").onclick = () => document.body.classList.remove("sidebar-open");
 window.addEventListener("keydown", e => {
-  if (e.key === "Escape") document.body.classList.remove("sidebar-open");
+  if (e.key !== "Escape") return;
+  if (document.body.classList.contains("sidebar-open")) {
+    document.body.classList.remove("sidebar-open");
+    return;
+  }
+  if (state.diffMode) exitDiff();
 });
 let resizeRefitTimer = null;
 window.addEventListener("resize", () => {
